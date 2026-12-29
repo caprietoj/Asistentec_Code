@@ -1,0 +1,53 @@
+# Instaladores de Windows y Linux. npm run pack:windows y npm run pack:linux
+appId: app.asistentec
+productName: Asistentec
+copyright: Asistentec
+directories:
+  output: build/out
+  buildResources: packaging
+files:
+  - dist/**
+  - electron/**
+  - package.json
+  - "!node_modules/**"
+extraResources:
+  - from: build/engine/backend
+    to: backend
+  - from: docs/LICENCIAS.md
+    to: LICENCIAS.md
+electronLanguages: [es, en-US, hi]
+publish: null
+linux:
+  syncDesktopName: true
+  target: [AppImage, deb]
+  category: Utility
+  icon: packaging/icons
+  synopsis: Asistente de voz con IA
+  description: Asistente de voz con personaje, notas, tareas, correo y control de la pantalla. Funciona con varias IA y sin internet.
+  maintainer: Asistentec <asistentec@localhost>
+  artifactName: Asistentec-${version}-linux-${arch}.${ext}
+  extraResources:
+    - from: build/runtime/linux
+      to: runtime
+  desktop:
+    entry:
+      Name: Asistentec
+      Comment: Asistente de voz con IA
+      StartupWMClass: asistentec
+      Keywords: asistente;voz;ia;notas;tareas
+deb:
+  recommends: [wmctrl]
+win:
+  target: [nsis, zip]
+  icon: packaging/icon.ico
+  artifactName: Asistentec-${version}-windows-${arch}.${ext}
+  extraResources:
+    - from: build/runtime/windows
+      to: runtime
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  installerLanguages: [es_ES, en_US]
+  deleteAppDataOnUninstall: false
+  artifactName: Asistentec-${version}-windows-instalador.${ext}

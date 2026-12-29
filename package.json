@@ -1,0 +1,41 @@
+{
+  "name": "asistentec",
+  "productName": "Asistentec",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Asistente de voz con IA para Linux: varias IA intercambiables y modo sin internet",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "postinstall": "install-electron",
+    "setup:backend": "node scripts/setup-backend.mjs",
+    "build": "node scripts/setup-backend.mjs && tsc --noEmit && vite build && node --check electron/main.cjs && node --check electron/preload.cjs",
+    "test": "node scripts/test-backend.mjs",
+    "start": "electron .",
+    "test:android": "PYTHONPATH=android/python node scripts/test-backend.mjs",
+    "pack:linux": "npm run build && node scripts/runtime.mjs linux && electron-builder --linux --x64",
+    "pack:windows": "npm run build && node scripts/runtime.mjs windows && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
+    "@fontsource-variable/baloo-2": "^6.0.1",
+    "@types/three": "^0.188.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "author": "Asistentec",
+  "homepage": "https://github.com/caprietoj/asistentec",
+  "desktopName": "asistentec.desktop"
+}

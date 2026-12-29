@@ -1,0 +1,9 @@
+<resources>
+    <color name="fondo">#101A3D</color>
+    <color name="icono">#2B4BB0</color>
+    <style name="Asistentec" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:statusBarColor">@color/fondo</item>
+        <item name="android:navigationBarColor">@color/fondo</item>
+    </style>
+</resources>

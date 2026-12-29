@@ -1,0 +1,6 @@
+# Solo Linux: llavero del sistema y control de la pantalla en X11.
+cryptography==51.0.1
+jeepney==0.9.0
+python-xlib==0.33
+SecretStorage==3.5.0
+six==1.17.0

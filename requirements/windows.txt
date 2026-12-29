@@ -1,0 +1,4 @@
+# Solo Windows: el administrador de credenciales, los colores de la consola y las zonas horarias.
+colorama
+pywin32-ctypes==0.2.3
+tzdata

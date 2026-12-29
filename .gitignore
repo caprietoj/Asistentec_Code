@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+.tools/
+dist/
+shots/
+__pycache__/
+build/
+para-github/
+android/firma/
+android/.gradle/
+android/**/build/
+android/local.properties
+*.jks
+*.keystore
+.env

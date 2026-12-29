@@ -1,0 +1,15 @@
+# Núcleo
+fastapi
+uvicorn
+httpx
+keyring
+# Documentos
+pypdf
+python-docx
+# Voz sin internet (los modelos se descargan desde la app)
+faster-whisper
+piper-tts
+supertonic
+# Ver y manejar la pantalla (X11)
+python-xlib
+pillow

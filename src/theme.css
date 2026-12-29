@@ -1,0 +1,38 @@
+/* Combinaciones de color. Cada una define toda la interfaz. */
+:root {
+  --radius: 12px;
+  --body: "Atkinson Hyperlegible Next Variable", "Noto Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  --display: "Baloo 2 Variable", var(--body);
+  font: 400 16px/1.5 var(--body);
+  color: var(--ink);
+  background: var(--ground);
+}
+
+:root, [data-theme="noche"] {
+  color-scheme: dark;
+  --ground: #101a3d; --hill: #1b2960; --surface: #1a2654; --raised: #233168;
+  --ink: #f1f4ff; --muted: #b0bce6; --line: #2f3e7c; --line-strong: #5769b0;
+  --main: #9cc2ff; --on-main: #0d1736; --tint: #2d3d80;
+  --voice: #ffbe4d; --on-voice: #2b1a00; --voice-tint: #46406a; --bad: #ffa79c; --bad-tint: #56284a;
+}
+[data-theme="dia"] {
+  color-scheme: light;
+  --ground: #bfdcff; --hill: #9cc6fa; --surface: #ffffff; --raised: #f3f8ff;
+  --ink: #14214d; --muted: #46558a; --line: #d3e0f5; --line-strong: #8fa6d6;
+  --main: #2a4fd8; --on-main: #ffffff; --tint: #dbe8ff;
+  --voice: #ffb02e; --on-voice: #2b1a00; --voice-tint: #ffedcc; --bad: #b3261e; --bad-tint: #fde0dc;
+}
+[data-theme="volcan"] {
+  color-scheme: dark;
+  --ground: #43101f; --hill: #611a2c; --surface: #571829; --raised: #6a2135;
+  --ink: #fff1ea; --muted: #eebbb0; --line: #7c2f43; --line-strong: #b0616b;
+  --main: #ffc37a; --on-main: #3a0d19; --tint: #7d2b41;
+  --voice: #ffd84f; --on-voice: #2e2000; --voice-tint: #7a3b2c; --bad: #ffb3a4; --bad-tint: #8a2230;
+}
+[data-theme="grafito"] {
+  color-scheme: dark;
+  --ground: #292b30; --hill: #393c43; --surface: #34373d; --raised: #41454c;
+  --ink: #f6f6f3; --muted: #bfc2c8; --line: #4c5058; --line-strong: #7c828d;
+  --main: #ffd447; --on-main: #26230f; --tint: #50555e;
+  --voice: #ffd447; --on-voice: #26230f; --voice-tint: #55503a; --bad: #ffaa9e; --bad-tint: #653a3a;
+}
