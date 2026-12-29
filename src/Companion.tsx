@@ -20,7 +20,7 @@ function greeting(me: string, name: string): string {
 }
 
 export default function Companion({ home }: { home: boolean }) {
-  const { state, turns, busy, ask, open, phase, mute, talk, stopVoice, halt, go, pc, target, setTarget, far } = useStore();
+  const { state, turns, busy, ask, open, phase, mute, talk, stopVoice, halt, go, pc, target, setTarget, far, waking } = useStore();
   const { settings, ready } = state;
   const [typing, setTyping] = useState(!ready.transcribe && !isPhone);
   const [text, setText] = useState("");
@@ -73,7 +73,7 @@ export default function Companion({ home }: { home: boolean }) {
         <button className="figure" onClick={active ? stopVoice : talk} disabled={phase === "thinking"} aria-label={active ? "Detener" : `Hablar con ${settings.assistant_name}`} tabIndex={-1}>
           <Figure who={settings.character} phase={phase} />
         </button>
-        <p className="status" role="status">{far ? ["Trabajando en tu PC", progress(far.job.plan)].filter(Boolean).join(". ") : waits ? "Esperando tu permiso" : (busy && progress(reply?.plan)) || STATUS[phase]}</p>
+        <p className="status" role="status">{waking ? "Encendiendo tu PC…" : far ? ["Trabajando en tu PC", progress(far.job.plan)].filter(Boolean).join(". ") : waits ? "Esperando tu permiso" : (busy && progress(reply?.plan)) || STATUS[phase]}</p>
         <div className={`caption${long ? " long" : ""}${asking ? " asking" : ""}`} ref={caption} aria-live="polite">
           {far ? <FarTask /> : mute ? <Mute why={mute} /> : <>
           {asked && <p className="asked">{asked.text}</p>}

@@ -13,10 +13,12 @@ from collections.abc import AsyncIterator
 from . import config, vault, wire
 from .errors import Friendly
 from .link import addresses
+from .services import power
 
 SILENCE = 5 * 60  # una IA puede tardar en pensar
 CALLED = 5  # segundos que se espera a que el ordenador llame
 JOINING = 9  # al unirse por primera vez, algo más
+WAKING = 110  # segundos que se espera a un ordenador que se está encendiendo
 EARS = (*wire.PORTS, 0)  # dónde se oye al ordenador; el primero es donde él avisa
 
 
@@ -34,7 +36,7 @@ def _keep(pc: dict) -> None:
 
 def public() -> dict | None:
     pc = saved()
-    return {"pc": pc["pc"], "address": pc["places"][0][0]} if pc else None
+    return {"pc": pc["pc"], "address": pc["places"][0][0], "wakes": bool(pc.get("wakes") and pc.get("cards"))} if pc else None
 
 
 def _own_name() -> str:
@@ -282,10 +284,14 @@ async def _reach(places: list[tuple[str, int]], want: str, identity: str, key: b
     return found
 
 
+def _nets(places) -> tuple[list[str], list[str]]:
+    """Las redes de este teléfono y las del ordenador, sin el último número."""
+    return [a.rsplit(".", 1)[0] for a in addresses()], [p[0].rsplit(".", 1)[0] for p in places if re.fullmatch(r"[0-9.]+", p[0])]
+
+
 def _why(places) -> str:
     """Por qué puede no aparecer, con lo que se sabe de la red."""
-    own = [a.rsplit(".", 1)[0] for a in addresses()]
-    his = [p[0].rsplit(".", 1)[0] for p in places if re.fullmatch(r"[0-9.]+", p[0])]
+    own, his = _nets(places)
     if not own:
         return "Este teléfono no está conectado a ninguna red. Conéctalo a la de tu casa."
     if his and not set(own) & set(his):
@@ -347,9 +353,89 @@ async def call(do: str, patience: float = 20, **data):
     return await _ask(await _connect(), {"do": do, **data}, patience)
 
 
+async def hello() -> dict:
+    return _learn(await call("hello"))
+
+
+def _learn(said: dict) -> dict:
+    """Se queda con lo que hace falta para encenderlo otro día, cuando ya no pueda contestar."""
+    new = {k: said[k] for k in ("pc", "cards", "wakes") if k in said}
+    if (pc := saved()) and any(pc.get(k) != v for k, v in new.items()):
+        _keep({**pc, **new})
+    return said
+
+
+# --- Encenderlo ---
+
+_enough: asyncio.Event | None = None
+
+
+def give_up() -> None:
+    """La persona ya no quiere esperar a que el ordenador conteste."""
+    if _enough:
+        _enough.set()
+
+
+async def _unless(stop: asyncio.Event, work):
+    """Espera a `work`, salvo que la persona diga basta."""
+    doing, waiter = asyncio.create_task(work), asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({doing, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        if doing.done():
+            return doing.result()
+        raise Friendly("He dejado de intentarlo.", "stopped", 409)
+    finally:
+        waiter.cancel()
+        doing.cancel()  # si ya terminó, no hace nada
+
+
+async def _connect_awake() -> AsyncIterator[tuple | None]:
+    """Como _connect, pero si el ordenador no contesta le manda la señal de encendido e insiste. Entrega None mientras espera y al final la conexión."""
+    global _enough
+    stop = _enough = asyncio.Event()
+    try:
+        yield await _unless(stop, _connect())
+        return
+    except Friendly as e:
+        if e.code != "no_reach":
+            raise
+        problem = e
+    pc = saved()
+    own, his = _nets(pc["places"])
+    if not pc.get("cards") or not set(own) & set(his):
+        raise problem
+    if not pc.get("wakes"):
+        raise Friendly(f"{problem.message} Para que pueda encenderlo desde aquí, activa en el ordenador «Encender este ordenador a distancia», en la sección Teléfono.", problem.code, problem.status)
+    everywhere = list(dict.fromkeys([f"{net}.255" for net in (*own, *his)] + [p[0] for p in pc["places"]]))
+    end = time.monotonic() + WAKING
+    while time.monotonic() < end:
+        yield None
+        await asyncio.to_thread(power.signal, pc["cards"], everywhere)
+        try:
+            yield await _unless(stop, _connect())
+            return
+        except Friendly as e:
+            if e.code != "no_reach":
+                raise
+        await _unless(stop, asyncio.sleep(1))
+    raise Friendly("Mandé la señal de encendido, pero tu ordenador no contesta. Si estaba apagado del todo, puede que espere tu contraseña en su pantalla de inicio, "
+                   "que Asistentec no se abra solo al encenderlo o que falte activar «Wake on LAN» en su BIOS.", "asleep", 502)
+
+
+async def wake() -> dict:
+    async for pair in _connect_awake():
+        if pair:
+            return _learn(await _ask(pair, {"do": "hello"}, 20))
+    raise Friendly(*LOST)
+
+
 async def chat(conversation: int | None, text: str, look: bool) -> AsyncIterator[dict]:
     try:
-        reader, writer = await _connect()
+        async for pair in _connect_awake():
+            if pair:
+                break
+            yield {"type": "waking"}
+        reader, writer = pair
         try:
             await _send((reader, writer), {"do": "chat", "conversation": conversation, "text": text, "look": look})
             ended = False

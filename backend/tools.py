@@ -12,7 +12,7 @@ from . import providers
 from .control import control
 from .errors import Friendly
 from .providers.base import ToolSpec
-from .services import desktop, files, mail, organizer, safety
+from .services import desktop, files, mail, organizer, power, safety
 
 
 @dataclass
@@ -159,6 +159,7 @@ def _close_window(name):
       confirm=lambda a: {"title": f"Escribir en la ventana «{a.get('window', '')}»", "detail": a.get("text", "")},
       required=["window", "text"], window="Parte del título de la ventana", text="Texto")
 def _type_text(window, text):
+    power.need_session()
     return {"typed_in": desktop.type_text(text, window)}
 
 
@@ -166,6 +167,12 @@ def _type_text(window, text):
 def _safety_status():
     s = safety.status()
     return {"antivirus_installed": s["antivirus"], "alerts": s["alerts"][:20]}
+
+
+@tool("wake_computer", "Ordenador encendido", "Enciende o despierta el ordenador unido a este teléfono. Puede tardar un par de minutos.")
+async def _wake_computer():
+    from . import remote  # remote usa el resto del motor
+    return {"on": (await remote.wake())["pc"]}
 
 
 @tool("look", "Imagen pedida", "Mira por la cámara o captura la pantalla para responder sobre lo que se ve.",
@@ -193,6 +200,15 @@ def _control_card(a: dict) -> dict:
       task="La tarea completa: qué hay que conseguir, los pasos en orden y todos los datos que ha dado la persona")
 async def _control_screen(task):
     return await control.start(task, talking.get())
+
+
+# El dato que mejor cuenta qué se hizo, para las acciones que no pasaron por una tarjeta.
+_ABOUT = {"write_file": "path", "edit_file": "path", "send_mail": "to", "open_url": "url", "close_window": "name", "type_text": "window"}
+
+
+def did(name: str, args: dict) -> str:
+    about = str(args.get(_ABOUT.get(name, ""), ""))[:120]
+    return f"{TOOLS[name].label}: {about}" if about else TOOLS[name].label
 
 
 def check(name: str, args: dict) -> dict:

@@ -1,8 +1,8 @@
 import { Check, Circle, CircleArrowRight, Cloud, Minus, MonitorCheck } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { missing, type Step } from "./api";
+import { ApiError, missing, type Step } from "./api";
 import { useStore, type Phase, type Turn } from "./store";
 import { level } from "./voice";
 
@@ -160,6 +160,20 @@ export function Switch({ checked, onChange, label, hint, disabled }: {
       <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
     </label>
   );
+}
+
+/** Si la app se abre sola al encender el ordenador, y cómo cambiarlo. */
+export function useAutostart(): [boolean, (on: boolean) => Promise<void>] {
+  const { fail } = useStore();
+  const [on, setOn] = useState(false);
+  useEffect(() => { window.asistentec.autostart?.().then(setOn).catch(() => {}); }, []);
+  return [on, async (next) => {
+    try {
+      setOn(await window.asistentec.autostart!(next));
+    } catch {
+      fail(new ApiError("El sistema no dejó guardar el cambio."));
+    }
+  }];
 }
 
 export function Text({ children }: { children: string }) {

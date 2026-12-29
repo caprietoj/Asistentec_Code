@@ -106,6 +106,7 @@ Se comparten la interfaz, los proveedores, las herramientas, las instrucciones a
 | 7. Android Pro | Control de pantalla con permiso paso a paso | Pendiente |
 | 3b. Encargos largos | Plan a la vista, permisos que no cortan el encargo, reintentos, parar y seguir | Hecho. Probado con Claude y OpenCode Go sin control de pantalla; con pantalla, con una IA simulada |
 | 8a. Órdenes a distancia | Dar órdenes al PC desde el teléfono por la red de casa, con conexión cifrada, permisos y vista de la tarea | Hecho. Probado con un teléfono virtual |
+| 8c. Encender el PC y permiso general | Despertar el PC por la red, abrir su sesión si la persona lo activó, abrirse al encender y hacerlo todo sin preguntar | Hecho. Probado con una red y un sistema simulados; falta un PC real |
 | 8b. Unir los dos | Sincronización cifrada de notas y tareas; órdenes desde fuera de casa | Pendiente |
 
 El orden no es casual: el control de pantalla en Android va casi al final porque es lo más delicado y lo que menos bloquea al resto.
@@ -126,7 +127,7 @@ El orden no es casual: el control de pantalla en Android va casi al final porque
 | Modo sin internet | Hecho | Parcial: órdenes del motor básico, notas y tareas | Unos 2,2 GB con todos los paquetes |
 | Voz en español, inglés y hindi | Hecho | Hecho, con las voces del teléfono | El hindi es el idioma con menos órdenes en el motor básico |
 | Palabra de activación | Hecho | Pendiente, gasta batería | En Android obliga a mostrar un aviso permanente |
-| Control de la pantalla | Hecho en X11: ve la pantalla, mueve el ratón y escribe para completar tareas | Pendiente, necesita Accesibilidad | Necesita una IA que vea imágenes. Pide permiso por tarea y otra vez en los pasos delicados. Wayland lo impide por diseño |
+| Control de la pantalla | Hecho en X11: ve la pantalla, mueve el ratón y escribe para completar tareas | Pendiente, necesita Accesibilidad | Necesita una IA que vea imágenes. Pide permiso por tarea y otra vez en los pasos delicados, salvo que la persona dé permiso para todo. Wayland lo impide por diseño |
 | Llamadas de voz | Conversación continua con el asistente | Viable | No hace llamadas telefónicas |
 
 ### Cómo maneja la pantalla

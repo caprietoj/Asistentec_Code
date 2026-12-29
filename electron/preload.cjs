@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("asistentec", {
   settingsChanged: (settings) => ipcRenderer.invoke("settings-changed", settings),
   control: () => ipcRenderer.invoke("control"),
   placePanel: (place) => ipcRenderer.invoke("place-panel", place),
+  autostart: (on) => ipcRenderer.invoke("autostart", on),
   showApp: () => ipcRenderer.invoke("show-app"),
   onDue: listen("due"),
   onTalk: listen("talk"),

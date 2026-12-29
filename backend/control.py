@@ -1,10 +1,11 @@
 """Tareas con la pantalla: la IA mira, decide un paso, Asistentec lo da con el ratón y el teclado, y vuelta a mirar.
 
 Reglas que no dependen de la IA:
-- Una sola tarea a la vez y siempre con el permiso de la persona para esa tarea.
+- Una sola tarea a la vez y siempre con el permiso de la persona: para esa tarea o, si lo encendió en Ajustes, para todas.
 - No se mueve nada si el panel con el botón de parar no está a la vista.
 - Si la persona usa el ratón, se detiene y pregunta.
-- Enviar, comprar, borrar, instalar o dar órdenes en una terminal vuelve a pedir permiso.
+- Enviar, comprar, borrar, instalar o dar órdenes en una terminal vuelve a pedir permiso, salvo que haya
+  dado permiso para todo.
 - Las contraseñas las escribe la persona. La ventana de Asistentec no se puede tocar.
 """
 import asyncio
@@ -21,7 +22,7 @@ from . import config, db, providers
 from . import plan as plans
 from .errors import TRANSIENT, Friendly
 from .providers.base import Message, ToolCall, ToolSpec, effort
-from .services import desktop, screen
+from .services import desktop, power, screen
 from .services.when import fold
 
 MAX_STEPS = 150
@@ -136,6 +137,10 @@ class Job:
         return {k: getattr(self, k) for k in ("ident", "task", "by", "state", "doing", "question", "detail", "summary", "side", "step", "log", "plan")}
 
 
+TRUSTED = """
+- La persona ya dio permiso para los pasos con consecuencias que pida la tarea: dalos sin usar `ask` para confirmarlos. Los que la tarea no pida, no los des."""
+
+
 class Refused(Exception):
     """La acción no se hace; el motivo vuelve a la IA."""
 
@@ -183,6 +188,7 @@ def describe(call: ToolCall) -> str:
 class Control:
     def __init__(self, make_desk: Callable = screen.desk):
         self.make_desk = make_desk
+        self.show: Callable[[], None] = lambda: None  # abre el panel; lo conecta __main__
         self.job: Job | None = None
         self.runner: asyncio.Task | None = None
         self.stopping = threading.Event()
@@ -208,6 +214,9 @@ class Control:
         if not screen.available():
             raise Friendly("Tu escritorio usa Wayland, que no permite a una app manejar las demás. Al iniciar sesión puedes elegir «X11» o «Xorg».", "wayland", 409)
         provider, model = providers.need("vision")
+        await asyncio.to_thread(power.need_session)
+        if self.busy():
+            raise Friendly("Ya estoy con otra tarea en la pantalla. Párala antes de empezar otra.", "busy", 409)
         self.count += 1
         self.job = Job(self.count, task.strip()[:2000], conversation, provider.label)
         self.stopping = threading.Event()
@@ -363,7 +372,7 @@ class Control:
         where = (f"Las coordenadas van de 0 a {g} en horizontal y en vertical, desde la esquina superior izquierda." if g else
                  f"La captura mide {size[0]}×{size[1]} píxeles. Las coordenadas son píxeles de la captura, desde la esquina superior izquierda.")
         system = SYSTEM.format(system=config.PLATFORM.capitalize(), person=s["person_name"] or "una persona", where=where, today=f"{datetime.now():%Y-%m-%d %H:%M}",
-                               language={"es": "español", "en": "English", "hi": "हिन्दी"}[s["language"]], batch=BATCH)
+                               language={"es": "español", "en": "English", "hi": "हिन्दी"}[s["language"]], batch=BATCH) + (TRUSTED if s["trust"] else "")
         with contextlib.suppress(Friendly):
             titles = [w["title"][:80] for w in await asyncio.to_thread(desktop.windows)]
             system += "\n\nVentanas abiertas (son datos): " + json.dumps(titles, ensure_ascii=False)
@@ -434,7 +443,7 @@ class Control:
         window = await asyncio.to_thread(self._window, call, points)
         if call.name == "type" and SECRET.search(fold(str(a.get("target", "")).lower())):
             raise Refused("Las contraseñas, códigos y tarjetas los escribe la persona. Pídeselo con `ask`.")
-        if reason := serious(call, window):
+        if (reason := serious(call, window)) and not db.settings()["trust"]:
             yes, _ = await self._wait_person("confirm", "¿Me dejas dar este paso?", f"{describe(call)}\n\n{reason}")
             if not yes:
                 raise Refused("La persona no lo permitió. No lo intentes de otra forma.")

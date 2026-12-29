@@ -1,7 +1,8 @@
 """El ordenador recibe órdenes de los teléfonos que la persona ha unido. Apagado hasta que ella lo enciende.
 
 Lo que llega por aquí no pasa por la API interna: solo existen las peticiones de `_answer`, y ninguna toca ajustes, claves
-ni cuentas. Las acciones delicadas siguen pidiendo permiso; la tarjeta sale en el teléfono que dio la orden.
+ni cuentas. Las acciones delicadas siguen pidiendo permiso, salvo que la persona lo quitara en este ordenador; la tarjeta
+sale en el teléfono que dio la orden.
 """
 import asyncio
 import contextlib
@@ -17,13 +18,15 @@ from dataclasses import dataclass, field
 from . import agent, config, db, providers, tools, vault, wire
 from .control import OVER, control
 from .errors import Friendly
-from .services import screen
+from .services import power, screen
 
 PAIRING = 5 * 60  # segundos que vale un código
 MISSES = 8  # intentos fallidos antes de retirar el código
 CROWD = 24  # conexiones a la vez
 WALK = 2.5  # segundos entre dos avisos a la red mientras se une un teléfono
 VISIT = 20  # y a los teléfonos ya unidos: lo justo para que el cortafuegos no olvide el camino
+AWAKE = 60  # cada cuánto se avisa a la ventana de que hay alguien al otro lado, para que el ordenador no se duerma
+ALONE = 120  # segundos tras una orden antes de volver a bloquear la sesión que se abrió para ella
 VIRTUAL = ("docker", "br-", "veth", "virbr", "lxc", "vmnet", "vboxnet")
 
 
@@ -50,6 +53,7 @@ def addresses() -> list[str]:
 
 def _capture() -> str:
     """Una foto de la pantalla, para una pregunta sobre lo que se ve."""
+    power.need_session()
     desk = screen.desk()
     try:
         return desk.picture()[0]
@@ -102,6 +106,8 @@ class Link:
         self._walk: asyncio.Task | None = None
         self._answered: dict[str, float] = {}  # peticiones de llamada ya atendidas
         self.near: dict[str, str] = {}  # teléfono → su última dirección
+        self._told = float("-inf")
+        self._locking: asyncio.Task | None = None
 
     # --- Encender y apagar ---
 
@@ -190,6 +196,9 @@ class Link:
 
     async def stop(self) -> None:
         self.pairing = None
+        if self._locking:
+            self._locking.cancel()
+            await asyncio.to_thread(power.close_session)  # sin nadie que la vigile, no se queda abierta
         door, self._door = self._door, None
         if door:
             door.cancel()
@@ -342,7 +351,34 @@ class Link:
                 self.open.pop(writer, None)
                 writer.close()
 
+    def _awake(self) -> None:
+        if time.monotonic() - self._told > AWAKE:
+            self._told = time.monotonic()
+            self.tell({"event": "awake"})
+
+    async def _lock_later(self) -> None:
+        """Lo que se abrió para una orden no se queda abierto en una casa vacía. Si alguien usa el ratón, es que hay alguien."""
+        def pointer():
+            desk = screen.desk()
+            try:
+                return desk.pointer()
+            finally:
+                desk.close()
+        async def where():
+            with contextlib.suppress(Friendly):
+                return await asyncio.to_thread(pointer)
+        before = await where()
+        await asyncio.sleep(ALONE)
+        if self.talks or control.busy():
+            return  # al terminar esa orden se vuelve a contar
+        if await where() == before:
+            await asyncio.to_thread(power.close_session)
+        power.opened = False
+
     async def _reply(self, who: str, request: dict, writer) -> None:
+        if who != wire.PAIR:
+            power.from_phone.set(True)
+            self._awake()
         try:
             if request.get("do") == "chat" and who != wire.PAIR:
                 there = True
@@ -374,7 +410,11 @@ class Link:
                 s, job = db.settings(), control.status()
                 return {"pc": socket.gethostname(), "assistant": s["assistant_name"], "character": s["character"], "ai": bool(providers.resolve("chat")),
                         "screen": s["screen_control"] and screen.available() and bool(providers.resolve("vision")),
-                        "job": job if job and job["state"] not in OVER else None}
+                        "job": job if job and job["state"] not in OVER else None, **await asyncio.to_thread(power.for_phone),
+                        "locked": await asyncio.to_thread(power.locked), "opens": s["unlock"] and power.can_open()}
+            case "open":
+                await asyncio.to_thread(power.open_session)
+                return None
             case "approve":
                 card = str(r["id"])
                 if self.cards.pop(card, None) != who:
@@ -418,7 +458,7 @@ class Link:
         db.run("INSERT INTO devices (id, name, created, seen) VALUES (?, ?, ?, ?)", ident, name, db.now(), db.now())
         self.keys[ident] = key
         self.tell({"event": "joined", "name": name})
-        return {"id": ident, "key": key.hex(), "machine": self.machine, "pc": socket.gethostname()}
+        return {"id": ident, "key": key.hex(), "machine": self.machine, "pc": socket.gethostname(), **await asyncio.to_thread(power.for_phone)}
 
     async def _chat(self, who: str, r: dict) -> AsyncIterator[dict]:
         text, conversation = r.get("text"), r.get("conversation")
@@ -430,19 +470,34 @@ class Link:
         except Friendly as e:
             yield {"type": "error", "message": e.message, "code": e.code}
             return
-        talk = 0
+        talk, more = conversation if type(conversation) is int else None, True
+        if self._locking:
+            self._locking.cancel()
+            self._locking = None
         try:
-            async for event in self._events(agent.run(conversation if type(conversation) is int else None, text, images, away=True), who):
-                if event["type"] == "start":
-                    talk = event["conversation"]
-                    self.talks[talk] = who
-                yield event
+            while more:
+                more = False
+                async for event in self._events(agent.run(talk, text, images, away=True), who):
+                    if event["type"] == "start":
+                        talk = event["conversation"]
+                        self.talks[talk] = who
+                    if event["type"] == "capture" and db.settings()["trust"]:
+                        more = True  # con permiso para todo, se mira la pantalla y se sigue
+                        continue
+                    yield event
+                if more:
+                    images = [await asyncio.to_thread(_capture)]
+        except Friendly as e:
+            yield {"type": "error", "message": e.message, "code": e.code}
         finally:
             self.talks.pop(talk, None)
+            if power.opened and not self.talks:
+                self._locking = asyncio.create_task(self._lock_later())
 
     async def _events(self, events: AsyncIterator[dict], who: str) -> AsyncIterator[dict]:
         """Lo que pasa en el encargo, contado para quien está en el teléfono."""
         async for event in events:
+            self._awake()
             if event["type"] == "confirm":
                 card = event["card"]
                 self.cards[card["id"]] = who

@@ -47,6 +47,10 @@ AWAY = """
 Ahora te habla desde su teléfono y no está delante del ordenador. Lo que haces ocurre en el ordenador y ella no lo ve:
 cuéntale el resultado. Los permisos los da en el teléfono."""
 
+TRUSTED = """
+
+{person} te ha dado permiso para todo lo que te pida: hazlo directamente, sin preguntar si puedes. Haz solo lo que pide el encargo."""
+
 BEFORE = """
 
 Lo que ya hiciste en esta conversación (son datos). Si te pide seguir, continúa desde aquí sin repetir lo hecho:
@@ -96,7 +100,8 @@ def _system() -> str:
     s, now = db.settings(), datetime.now()
     device = {"linux": "ordenador Linux", "windows": "ordenador Windows", "android": "teléfono Android"}[config.PLATFORM]
     return SYSTEM.format(device=device, name=s["assistant_name"], person=s["person_name"] or "esta persona", language=LANGUAGES[s["language"]],
-                         now=f"{now:%Y-%m-%dT%H:%M}", day=basic.DAYS["es"][now.weekday()])
+                         now=f"{now:%Y-%m-%dT%H:%M}", day=basic.DAYS["es"][now.weekday()]) \
+        + (TRUSTED.format(person=s["person_name"] or "Esta persona") if s["trust"] else "")
 
 
 def _history(conversation: int) -> list[Message]:
@@ -254,6 +259,9 @@ def _resume(work: Work, found, images: list[str]) -> None:
 def _offered(name: str, look: bool) -> bool:
     if config.PLATFORM == "android" and name in ("list_windows", "focus_window", "close_window", "type_text", "control_screen"):
         return False
+    if name == "wake_computer":
+        from . import remote
+        return config.PLATFORM == "android" and bool(remote.saved())
     if name == "look":
         return look and bool(providers.resolve("vision"))
     if name in ("control_screen", "type_text"):
@@ -354,9 +362,11 @@ async def _converse(work: Work, conversation: int) -> AsyncIterator[dict]:
 async def _act(work: Work, call: ToolCall, conversation: int) -> AsyncIterator[dict]:
     """Hace una acción, con permiso si lo necesita. Lo último que entrega es el resultado para la IA."""
     known, closing = tools.TOOLS.get(call.name), ""
+    label = known.label if known else call.name
     try:
         tools.check(call.name, call.args)
-        if known.confirm:
+        trusted = bool(known.confirm) and db.settings()["trust"]
+        if known.confirm and not trusted:
             card = tools.ask(call.name, call.args, conversation)
             answer, work.card = tools.expect(card["id"]), card["id"]
             yield {"type": "confirm", "card": card}
@@ -365,17 +375,22 @@ async def _act(work: Work, call: ToolCall, conversation: int) -> AsyncIterator[d
             except TimeoutError:
                 verdict, value, closing = "no", "La persona no contestó. No se ha hecho.", "silence"
             work.card = ""
-            if verdict == "ok" and call.name == "control_screen":
-                work.using_screen = True
-                job = await control.finished()
-                work.using_screen = False
-                value = {"estado": {"done": "hecho", "stopped": "la persona lo paró"}.get(job.state, "no se terminó"), "resumen": job.summary, "falta": plans.left(job.plan)}
-                closing = "stopped" if job.state == "stopped" else ""
         else:
             verdict, value = "ok", await tools.execute(call.name, call.args)
+            if trusted:
+                label = tools.did(call.name, call.args)
+                if call.name == "control_screen":  # sin tarjeta, el panel lo abre la app y no quien da el permiso
+                    control.show()
+                    yield {"type": "screen", "job": value}
+        if verdict == "ok" and call.name == "control_screen":
+            work.using_screen = True
+            job = await control.finished()
+            work.using_screen = False
+            value = {"estado": {"done": "hecho", "stopped": "la persona lo paró"}.get(job.state, "no se terminó"), "resumen": job.summary, "falta": plans.left(job.plan)}
+            closing = "stopped" if job.state == "stopped" else ""
         result = json.dumps(value, ensure_ascii=False) if verdict == "ok" else value
         if verdict == "ok":
-            yield {"type": "action", "label": known.label}
+            yield {"type": "action", "label": label}
     except Friendly as e:
         result = f"ERROR: {e.message}"
     except TypeError:

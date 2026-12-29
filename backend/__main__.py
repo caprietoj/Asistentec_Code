@@ -8,6 +8,7 @@ import threading
 import uvicorn
 
 from .api import create
+from .control import control
 from .link import link
 
 
@@ -25,6 +26,7 @@ def main() -> None:
     server = uvicorn.Server(uvicorn.Config(create(token), log_level="warning", access_log=False))
     threading.Thread(target=_stop_with_parent, args=(server,), daemon=True).start()
     link.tell = lambda event: print(json.dumps(event), flush=True)  # la ventana lee cada línea
+    control.show = lambda: link.tell({"event": "control"})
     print(json.dumps({"port": listener.getsockname()[1]}), flush=True)
     server.run(sockets=[listener])
 

@@ -66,7 +66,8 @@ def match(name: str) -> dict:
     return best
 
 
-def _launch(command: list[str]) -> None:
+def clean_env() -> dict:
+    """El entorno para otros programas, sin lo que es solo de Asistentec."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ASISTENTEC_", "ELECTRON_", "PYTHON", "APPIMAGE"))}
     if bundle := env.pop("APPDIR", ""):
         # Dentro de un AppImage las rutas apuntan a sus piezas: los demás programas no deben heredarlas.
@@ -75,8 +76,12 @@ def _launch(command: list[str]) -> None:
                 env[k] = ":".join(p for p in v.split(":") if bundle not in p)
                 if not env[k].strip(":"):
                     del env[k]
+    return env
+
+
+def _launch(command: list[str]) -> None:
     try:
-        subprocess.Popen(command, start_new_session=True, env=env, cwd=Path.home(), stdin=subprocess.DEVNULL,
+        subprocess.Popen(command, start_new_session=True, env=clean_env(), cwd=Path.home(), stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as e:
         raise Friendly("No se pudo abrir.", "launch", 500) from e

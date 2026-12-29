@@ -61,6 +61,8 @@ interface Store {
   far: { job: Job; view: string; lost: boolean } | null;
   answerFar(yes: boolean, text?: string): void;
   stopFar(): void;
+  /** El ordenador estaba apagado o dormido y se está encendiendo para esta orden. */
+  waking: boolean;
 
   phase: Phase;
   /** Por qué no se pudo escuchar, cuando la persona puede arreglarlo. */
@@ -94,6 +96,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   const [pc, setPc] = useState<MyPc | null>(null);
   const [target, aim] = useState<Target>("here");
   const [far, setFar] = useState<Store["far"]>(null);
+  const [waking, setWaking] = useState(false);
   const now = useRef({ state, conversation, busy, target });
   now.current = { state, conversation, busy, target };
   const ear = useRef<Ear | null>(null);
@@ -103,6 +106,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   const again = useRef(() => {});
   const deaf = useRef(false); // el reconocimiento de voz del teléfono no funciona: se usa otro oído
   const asking = useRef<number | null>(null); // la respuesta que está llegando; mientras dure, el encargo sigue
+  const watch = useRef<(job: Job) => Promise<unknown>>(async () => {});
   const session = useRef(0); // cambia al cancelar, para descartar respuestas que lleguen tarde
 
   const say = useCallback((message: string, tone: "ok" | "bad" = "ok") => setToast({ id: Date.now(), message, tone }), []);
@@ -224,6 +228,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     let spoken = "", told = 0;
     try {
       for await (const e of away ? chat("/remote/chat", { conversation: now.current.conversation, text, look }) : chat("/chat", { conversation: now.current.conversation, text, images })) {
+        setWaking(e.type === "waking");
         if (e.type === "start") {
           now.current.conversation = e.conversation;
           setConversation(e.conversation);
@@ -241,8 +246,10 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
           if (mine === session.current) speak(part).then(() => asking.current === reply.key && setPhase("thinking"));
         } else if (e.type === "plan") {
           update((t) => ({ ...t, plan: e.steps }));
-        } else if (e.type === "alive") {
+        } else if (e.type === "alive" || e.type === "waking") {
           // Sigue en ello.
+        } else if (e.type === "screen") {
+          if (away) watch.current(e.job).catch(() => {}); // en el ordenador ya está el panel
         } else if (e.type === "capture") {
           update((t) => ({ ...t, look: { source: e.source, question: text, state: "open" } }));
         } else if (e.type === "error") {
@@ -256,6 +263,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
       update((t) => ({ ...t, error: known.message, code: known.code }));
     }
     asking.current = null;
+    setWaking(false);
     now.current.busy = false;
     setBusy(false);
     setChanges((n) => n + 1);
@@ -446,6 +454,8 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     }
   }, []);
 
+  watch.current = follow;
+
   const answerFar = useCallback((yes: boolean, text = "") => {
     setFar((f) => {
       if (f) api.post("/remote/control/answer", { yes, text, question: f.job.question, detail: f.job.detail }).catch(fail);
@@ -479,14 +489,18 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
         setBusy(false);
         setPhase("idle");
       }
-    }).catch(fail);
-  }, [fail, follow]);
+    }).catch(async (e) => {
+      const known = e instanceof ApiError && e.code === "no_reach" ? await api.get<MyPc | null>("/remote").catch(() => null) : null;
+      if (known?.wakes) say(`${known.pc} está apagado o dormido. Lo encenderé cuando me des una orden.`);
+      else fail(e);
+    });
+  }, [fail, follow, say]);
 
   const halt = useCallback(() => {
     session.current++;
     hush();
     const key = asking.current, id = now.current.conversation;
-    if (key === null || id === null) return;
+    if (key === null || (id === null && now.current.target !== "pc")) return;
     setTurns((all) => all.map((t) => (t.key === key ? { ...t, cards: t.cards.map((c) => (c.state === "open" ? { ...c, state: "rejected" } : c)) } : t)));
     api.post(now.current.target === "pc" ? "/remote/chat/stop" : "/chat/stop", { conversation: id }).catch(fail);
   }, [fail]);
@@ -572,11 +586,21 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     }
   }, [turns, ask, fail]);
 
+  // Con permiso para todo, la imagen se toma sin preguntar. Lo del ordenador lo decide el ordenador.
+  const seen = useRef(0);
+  const last = turns[turns.length - 1];
+  const wanted = !busy && last?.look?.state === "open" && !last.far && state?.settings.trust ? last.key : 0;
+  useEffect(() => {
+    if (!wanted || seen.current === wanted) return;
+    seen.current = wanted; // si falla, quedan los botones
+    look(wanted, true);
+  }, [wanted, look]);
+
   const value = useMemo<Store>(() => ({
     state: state!, page, go, refresh, save, say, fail, toast, due, clearDue: () => setDue(null), changes,
     turns, conversation, busy, ask, open, halt, decide, look, phase, mute, clearMute: () => setMute(null), talk, stopVoice,
-    pc, setPc, target, setTarget, far, answerFar, stopFar,
-  }), [pc, target, setTarget, far, answerFar, stopFar, halt, state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, mute, talk, stopVoice]);
+    pc, setPc, target, setTarget, far, answerFar, stopFar, waking,
+  }), [waking, pc, target, setTarget, far, answerFar, stopFar, halt, state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, mute, talk, stopVoice]);
 
   if (broken || !state) return <>{waiting(broken)}</>;
   return <Context.Provider value={value}>{children}</Context.Provider>;

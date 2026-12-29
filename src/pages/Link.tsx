@@ -1,19 +1,19 @@
 // Unir el teléfono con el ordenador. Cada aparato ve su mitad: el ordenador enseña el código y el teléfono lo lee.
 import jsQR from "jsqr";
-import { ScanLine, Smartphone } from "lucide-react";
+import { Power as PowerIcon, ScanLine, Smartphone } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, type Hello, type LinkState, type MyPc } from "../api";
+import { api, ApiError, type Hello, type LinkState, type MyPc, type Power } from "../api";
 import { isPhone } from "../phone";
 import { useStore } from "../store";
-import { Page, Switch, when } from "../ui";
+import { Page, Switch, useAutostart, when } from "../ui";
 
 export default isPhone ? PhoneSide : ComputerSide;
 
 // --- En el ordenador ---
 
 function ComputerSide() {
-  const { say, fail, refresh, changes } = useStore();
+  const { state, say, fail, refresh, changes } = useStore();
   const [link, setLink] = useState<LinkState | null>(null);
   const known = useRef<number | null>(null);
 
@@ -86,15 +86,60 @@ function ComputerSide() {
         </section>
       ))}
 
+      {link.on && !pairing && <Waking />}
+
       {link.on && (
         <section className="group">
-          <p className="quiet">Funciona con los dos en la misma red, por cable o por wifi. Todo va cifrado de uno a otro, sin pasar por ningún servidor. Lo delicado sigue pidiendo permiso, en el teléfono.</p>
+          <p className="quiet">Funciona con los dos en la misma red, por cable o por wifi. Todo va cifrado de uno a otro, sin pasar por ningún servidor. {state.settings.trust ? "Las órdenes se hacen sin pedir permiso, como elegiste en Ajustes." : "Lo delicado sigue pidiendo permiso, en el teléfono."}</p>
           <p className="quiet">{window.asistentec.platform === "windows"
             ? "Si Windows pregunta si permites el acceso a la red, acepta para redes privadas."
             : `Normalmente no hay que tocar el cortafuegos. Si aun así no se encuentran, permite en él la entrada ${link.port} (TCP y UDP).`}</p>
         </section>
       )}
     </Page>
+  );
+}
+
+/** Lo que hace falta para que el teléfono pueda encender este ordenador y encontrarlo listo. */
+function Waking() {
+  const { state, save, fail } = useStore();
+  const [power, setPower] = useState<Power | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [starts, setStarts] = useAutostart();
+  const windows = window.asistentec.platform === "windows";
+  useEffect(() => { api.get<Power>("/power?fresh=true").then(setPower).catch(fail); }, []);
+
+  const prepare = async (on: boolean) => {
+    setBusy(true);
+    try {
+      setPower(await api.put<Power>("/power", { on }));
+      if (on && !starts) await setStarts(true); // si no, al encenderse no habría nadie escuchando
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const unlock = (on: boolean) => {
+    if (on && !confirm("¿Abrir la sesión para tus órdenes?\n\nQuien tenga tu teléfono desbloqueado podrá abrir también este ordenador, sin tu contraseña.")) return;
+    save({ unlock: on });
+  };
+  if (!power) return null;
+  const able = power.wake === "on" || power.wake === "off";
+  return (
+    <section className="panel">
+      <h2>Si está apagado o suspendido</h2>
+      <Switch label="Encender este ordenador a distancia" checked={power.wake === "on"} disabled={busy || !able} onChange={prepare}
+        hint={busy ? (windows ? "Acepta la ventana de Windows que pide permiso." : "Preparando la tarjeta de red…")
+          : power.wake === "wifi" ? "Solo funciona si el ordenador está conectado al router por cable."
+          : power.wake === "none" ? "La tarjeta de red de este ordenador no sabe despertarlo."
+          : "Despierta en cuanto le das una orden desde el teléfono, estando en casa."} />
+      <Switch label="Abrir Asistentec al encender el ordenador" checked={starts} onChange={setStarts} hint="Se queda en la bandeja, sin abrir la ventana." />
+      {power.opens && <Switch label="Abrir la sesión para mis órdenes" checked={state.settings.unlock} onChange={unlock}
+        hint="Si está bloqueada y la orden necesita la pantalla, la abre. La vuelve a bloquear dos minutos después de terminar si nadie usa el ratón." />}
+      {power.wake === "on" && <p className="quiet">Suspendido, despierta tal cual. Para encenderlo desde apagado del todo, activa también «Wake on LAN» (o «Encendido por PCI-E») en la BIOS; y al arrancar pedirá tu contraseña, salvo que tengas puesto el inicio de sesión automático.</p>}
+      {windows && <p className="quiet">Windows no deja que una app abra la sesión. Si quieres que esté lista al despertar, elige en Configuración, Cuentas, Opciones de inicio de sesión, que no la pida al volver de la suspensión.</p>}
+    </section>
   );
 }
 
@@ -175,13 +220,26 @@ function Paired() {
   const [hello, setHello] = useState<Hello | null>(null);
   const [problem, setProblem] = useState("");
   const [leaving, setLeaving] = useState(false);
+  const [why, setWhy] = useState("");
+  const [waking, setWaking] = useState(false);
 
-  const check = () => {
+  const look = async (path: "hello" | "wake") => {
     setProblem("");
     setHello(null);
-    api.get<Hello>("/remote/hello").then(setHello).catch((e) => setProblem(e instanceof ApiError ? e.message : "No se pudo comprobar."));
+    setWhy("");
+    setWaking(path === "wake");
+    try {
+      setHello(await (path === "wake" ? api.post<Hello>("/remote/wake") : api.get<Hello>("/remote/hello")));
+    } catch (e) {
+      setWhy(e instanceof ApiError ? e.code : "error");
+      setProblem(e instanceof ApiError ? e.message : "No se pudo comprobar.");
+    }
+    setWaking(false);
+    api.get<MyPc | null>("/remote").then((p) => p && setPc(p)).catch(() => {}); // si ya se puede encender, lo ha dicho al saludar
   };
-  useEffect(check, []);
+  useEffect(() => { look("hello"); }, []);
+  const canWake = !!pc?.wakes && ["no_reach", "asleep", "stopped"].includes(why);
+  const openUp = () => api.post("/remote/open").then(() => look("hello")).catch(fail);
 
   const leave = async () => {
     if (!confirm(`¿Dejar de usar ${pc!.pc} desde este teléfono?`)) return;
@@ -199,16 +257,22 @@ function Paired() {
     <Page title="Mi PC">
       <section className="panel">
         <h2>{pc!.pc}</h2>
-        {problem ? <p className="error">{problem}</p> : <p className={hello ? "good" : "quiet"}>{hello ? "Conectado" : "Buscándolo…"}</p>}
+        {canWake && why === "no_reach" ? <p className="quiet">Está apagado o dormido.</p>
+          : problem ? <p className="error">{problem}</p>
+          : <p className={hello ? "good" : "quiet"}>{hello ? (hello.locked ? "Conectado, con la sesión bloqueada" : "Conectado") : waking ? "Encendiéndolo. Puede tardar un par de minutos…" : "Buscándolo…"}</p>}
         {hello && !hello.ai && <p>En el ordenador falta conectar una IA. Hasta entonces entiende solo órdenes sencillas.</p>}
         {hello?.ai && !hello.screen && <p>Puede conversar y abrir programas. Para que use el ratón y el teclado hace falta, en el ordenador, una IA que vea imágenes y tener encendido el control de la pantalla.</p>}
         <div className="row">
-          {problem ? <button className="primary" onClick={check}>Volver a probar</button>
-            : <button className="primary" onClick={() => { setTarget("pc"); go("talk"); }}>Darle una orden</button>}
+          {canWake && <button className="primary" onClick={() => look("wake")}><PowerIcon size={19} />Encender</button>}
+          {waking && <button onClick={() => api.post("/remote/chat/stop", {}).catch(fail)}>Dejarlo</button>}
+          {hello?.locked && hello.opens && <button onClick={openUp}>Abrir la sesión</button>}
+          {problem ? <button className={canWake ? "" : "primary"} onClick={() => look("hello")}>Volver a probar</button>
+            : !waking && <button className="primary" onClick={() => { setTarget("pc"); go("talk"); }}>Darle una orden</button>}
           <button disabled={leaving} onClick={leave}>{leaving ? "Quitando…" : "Dejar de usarlo"}</button>
         </div>
       </section>
-      <p className="quiet">El ordenador tiene que estar encendido, con Asistentec abierto, y en la misma red que este teléfono, por cable o por wifi.</p>
+      <p className="quiet">{pc!.wakes ? "Tienen que estar en la misma red. Si el ordenador está apagado o dormido, lo enciendo cuando le des una orden."
+        : "El ordenador tiene que estar encendido, con Asistentec abierto, y en la misma red que este teléfono, por cable o por wifi. Para poder encenderlo desde aquí, actívalo en el ordenador, en la sección Teléfono."}</p>
     </Page>
   );
 }

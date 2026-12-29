@@ -15,6 +15,10 @@ export interface Settings {
   wake_word: boolean;
   offline: boolean;
   screen_control: boolean;
+  /** Hace lo delicado sin preguntar cada vez. */
+  trust: boolean;
+  /** Abre la sesión bloqueada para una orden del teléfono. */
+  unlock: boolean;
   run_in_background: boolean;
   remote: boolean;
   folders: string[];
@@ -67,8 +71,10 @@ export interface Job {
 export type FarJob = Job & { frame: number; view: string };
 
 /** El ordenador, visto desde el teléfono unido. */
-export interface MyPc { pc: string; address: string }
-export interface Hello { pc: string; assistant: string; character: Character; ai: boolean; screen: boolean; job: Job | null }
+export interface MyPc { pc: string; address: string; /** Se puede encender desde aquí. */ wakes: boolean }
+export interface Hello { pc: string; assistant: string; character: Character; ai: boolean; screen: boolean; job: Job | null; wakes?: boolean; locked?: boolean; opens?: boolean }
+/** Si este ordenador se puede encender a distancia, y si sabe abrir su sesión. */
+export interface Power { wake: "on" | "off" | "wifi" | "none"; opens: boolean }
 
 /** Los teléfonos, vistos desde el ordenador. */
 export interface LinkState {
@@ -102,6 +108,8 @@ export interface Bridge {
   control(): Promise<void>;
   placePanel(place: { height: number; side: "left" | "right" }): Promise<void>;
   showApp(): Promise<void>;
+  /** Abrirse al encender el ordenador. Sin dato, dice cómo está. */
+  autostart?(on?: boolean): Promise<boolean>;
   onDue(fn: (due: { tasks: Task[]; alerts: Alert[] }) => void): () => void;
   onTalk(fn: () => void): () => void;
   /** Un teléfono unido ha cambiado algo en este ordenador. */
@@ -170,6 +178,8 @@ export type ChatEvent =
   | { type: "error"; message: string; code: string }
   | { type: "plan"; steps: Step[] }
   | { type: "alive" }
+  | { type: "waking" }
+  | { type: "screen"; job: Job }
   | { type: "done"; by: string; local: boolean; unfinished?: boolean };
 
 export async function* chat(path: "/chat" | "/remote/chat", body: { conversation: number | null; text: string; images?: string[]; look?: boolean }): AsyncGenerator<ChatEvent> {

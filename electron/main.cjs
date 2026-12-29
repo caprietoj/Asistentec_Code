@@ -1,8 +1,8 @@
 // Proceso principal: arranca el backend de Python, abre la ventana y se ocupa de lo que solo puede hacer el escritorio.
-const { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, ipcMain, screen, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, ipcMain, powerSaveBlocker, screen, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
-const { existsSync, mkdirSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { dirname, join, resolve } = require("node:path");
 const { createInterface } = require("node:readline");
@@ -14,6 +14,10 @@ const engine = app.isPackaged ? process.resourcesPath : root;
 const python = join(engine, app.isPackaged ? "runtime" : ".venv", ...(windows ? (app.isPackaged ? ["python.exe"] : ["Scripts", "python.exe"]) : ["bin", app.isPackaged ? "python3" : "python"]));
 const shotFlag = process.argv.findIndex((a) => a === "--screenshot" || a.startsWith("--screenshot="));
 const shot = shotFlag < 0 ? null : resolve(process.argv[shotFlag].split("=")[1] || process.argv[shotFlag + 1] || "screenshot.png");
+
+// Abierta por el sistema al encender el ordenador: se queda en la bandeja, sin enseñar la ventana.
+const HIDDEN = "--al-encender";
+const quiet = (args) => args.includes(HIDDEN);
 
 let win = null;
 let panel = null; // la ventanita con el botón de parar, mientras maneja la pantalla
@@ -101,9 +105,25 @@ function told(line) {
   } catch {
     return console.log(line);
   }
+  stayAwake();
+  if (what.event === "awake") return;
   if (what.event === "control") openPanel().catch((e) => console.error(e));
   if (what.event === "joined") notify("Teléfono unido", `${what.name} ya puede dar órdenes a este ordenador.`);
   if (what.event) win?.webContents.send("changed");
+}
+
+// Un ordenador despertado por la red se vuelve a dormir enseguida, porque nadie toca el teclado. Con esto espera un rato.
+const AWAKE = 10 * 60 * 1000;
+let blocker = null;
+let sleepy = 0;
+function stayAwake() {
+  if (blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
+  clearTimeout(sleepy);
+  sleepy = setTimeout(() => {
+    if (panel) return stayAwake();
+    powerSaveBlocker.stop(blocker);
+    blocker = null;
+  }, AWAKE);
 }
 
 const ready = startBackend();
@@ -132,6 +152,7 @@ function show() {
   win.focus();
 }
 
+let shown = false;
 function createWindow() {
   const area = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
@@ -153,7 +174,9 @@ function createWindow() {
       autoplayPolicy: "no-user-gesture-required",
     },
   });
-  win.once("ready-to-show", () => (shot ? win.showInactive() : win.show()));
+  const hide = !shot && !shown && quiet(process.argv);
+  shown = true;
+  win.once("ready-to-show", () => (shot ? win.showInactive() : hide ? null : win.show()));
   win.webContents.setWindowOpenHandler(({ url }) => {
     openLink(url);
     return { action: "deny" };
@@ -258,6 +281,36 @@ handle("settings-changed", (next) => {
   dress(next);
 });
 
+// --- Abrirse al encender el ordenador ---
+
+const autostartFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "autostart", "asistentec.desktop");
+function autostartEntry() {
+  const command = process.env.APPIMAGE ? [process.env.APPIMAGE] : app.isPackaged ? [process.execPath] : [process.execPath, root];
+  const quoted = [...command, HIDDEN].map((a) => `"${a.replace(/[\\"`$]/g, "\\$&").replace(/\\/g, "\\\\").replace(/%/g, "%%")}"`).join(" ");
+  return `[Desktop Entry]\nType=Application\nName=Asistentec\nExec=${quoted}\nIcon=asistentec\nX-GNOME-Autostart-enabled=true\n`;
+}
+
+const starts = () => (windows ? app.getLoginItemSettings({ args: [HIDDEN] }).openAtLogin : existsSync(autostartFile()));
+handle("autostart", (on) => {
+  if (typeof on === "boolean") {
+    if (windows) app.setLoginItemSettings({ openAtLogin: on, args: [HIDDEN] });
+    else if (on) {
+      mkdirSync(dirname(autostartFile()), { recursive: true });
+      writeFileSync(autostartFile(), autostartEntry());
+    } else rmSync(autostartFile(), { force: true });
+  }
+  return starts();
+});
+
+// Si la app cambió de sitio (un AppImage nuevo, por ejemplo), la próxima vez se abre esta.
+function followMe() {
+  try {
+    if (!windows && app.isPackaged && starts() && readFileSync(autostartFile(), "utf8") !== autostartEntry()) writeFileSync(autostartFile(), autostartEntry());
+  } catch (e) {
+    console.error(e);
+  }
+}
+
 // --- Manejar la pantalla ---
 
 const PANEL = { width: 360, gap: 16 };
@@ -274,6 +327,7 @@ const stopControl = () => call("/control/stop", "POST").catch(() => {});
 
 // Aparta la ventana de Asistentec y deja a la vista el panel. El motor no toca nada hasta que el panel está puesto.
 async function openPanel() {
+  stayAwake();
   const old = panel;
   panel = null;
   old?.destroy();
@@ -329,7 +383,7 @@ if (!shot && !app.requestSingleInstanceLock()) {
   backend?.stdin.end();
   app.quit();
 } else {
-  app.on("second-instance", show);
+  app.on("second-instance", (_event, args) => quiet(args) || show());
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     // La página solo puede pedir micrófono y cámara; cualquier otro permiso se niega.
@@ -349,7 +403,9 @@ if (!shot && !app.requestSingleInstanceLock()) {
       tray.on("click", show);
     } catch {
       tray = null;
+      if (!win?.isVisible()) show(); // sin bandeja no habría forma de llegar a ella
     }
+    followMe();
     globalShortcut.register("Control+Alt+Space", () => { show(); win?.webContents.send("talk"); });
     settings = (await call("/state").catch(() => ({}))).settings || {};
     dress(settings);

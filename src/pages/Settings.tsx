@@ -3,7 +3,7 @@ import type { Language, Theme } from "../api";
 import { PORTRAIT } from "../Figure";
 import { device, isPhone } from "../phone";
 import { useStore } from "../store";
-import { Page, Switch } from "../ui";
+import { Page, Switch, useAutostart } from "../ui";
 import Voice from "./Voice";
 
 const THEMES: [Theme, string][] = [["noche", "Noche"], ["dia", "Día"], ["volcan", "Volcán"], ["grafito", "Grafito"]];
@@ -13,7 +13,12 @@ export default function SettingsPage() {
   const s = state.settings;
   const [name, setName] = useState(s.assistant_name);
   const [me, setMe] = useState(s.person_name);
+  const [starts, setStarts] = useAutostart();
   const hears = state.ready.transcribe;
+  const trust = (on: boolean) => {
+    if (on && !confirm(`¿Dejar que ${s.assistant_name} haga todo sin preguntarte?\n\nEnviará correos, cambiará archivos y ${isPhone ? "abrirá páginas" : "usará el ratón y el teclado, también para comprar, borrar o instalar,"} si cree que el encargo lo pide. Puede equivocarse, y una página o un correo malintencionados podrían intentar engañarlo.\n\nPuedes apagarlo cuando quieras.`)) return;
+    save({ trust: on });
+  };
 
   return (
     <Page title="Ajustes">
@@ -53,11 +58,18 @@ export default function SettingsPage() {
           hint={hears?.local ? "El micrófono queda abierto, pero lo que se oye no sale de tu ordenador ni se guarda." : <>Necesita el paquete «Oído», para que tu voz no viaje por internet todo el tiempo. <button className="link" onClick={() => go("providers")}>Descargarlo</button></>} />}
       </section>
 
+      <section className="panel">
+        <h2>Permisos</h2>
+        <Switch label="Hacerlo todo sin pedirme permiso" checked={s.trust} onChange={trust}
+          hint={isPhone ? "Vale para lo que hago en este teléfono. Para lo que hago en tu PC, enciéndelo en los ajustes del ordenador."
+            : "Vale también para lo que me pides desde tu teléfono. Siempre puedes pararme, y las contraseñas las sigues escribiendo tú."} />
+      </section>
+
       {!isPhone && <section className="panel">
         <h2>Control de la pantalla</h2>
         <Switch label="Puede usar mi ratón y mi teclado" checked={s.screen_control && state.desktop.x11} disabled={!state.desktop.x11} onChange={(v) => save({ screen_control: v })}
           hint={!state.desktop.x11 ? "Tu escritorio usa Wayland, que no lo permite. Al iniciar sesión puedes elegir «X11» o «Xorg»."
-            : "Pide permiso para cada tarea, y otra vez antes de enviar, comprar o borrar. Se para si mueves el ratón o pulsas Ctrl + Alt + P."} />
+            : `${s.trust ? "Ahora no pide permiso." : "Pide permiso para cada tarea, y otra vez antes de enviar, comprar o borrar."} Se para si mueves el ratón o pulsas Ctrl + Alt + P.`} />
         {state.desktop.x11 && !state.ready.vision && <p className="quiet">Hace falta una IA que vea imágenes, como Claude, ChatGPT o Gemini. <button className="link" onClick={() => go("providers")}>Conectar una</button></p>}
       </section>}
 
@@ -65,6 +77,7 @@ export default function SettingsPage() {
         <h2>Funcionamiento</h2>
         <Switch label="Modo sin internet" hint="Bloquea las IA remotas, el correo y las consultas de filtraciones." checked={s.offline} onChange={(v) => save({ offline: v })} />
         {!isPhone && <Switch label="Seguir en segundo plano al cerrar la ventana" hint="Así llegan los recordatorios. Para salir del todo, usa el icono de la bandeja." checked={s.run_in_background} onChange={(v) => save({ run_in_background: v })} />}
+        {!isPhone && <Switch label="Abrirse al encender el ordenador" hint="Se queda en la bandeja, sin abrir la ventana." checked={starts} onChange={setStarts} />}
       </section>
 
       <section className="panel">

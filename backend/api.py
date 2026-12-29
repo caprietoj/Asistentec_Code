@@ -16,7 +16,7 @@ from .errors import Friendly
 from .link import link
 from .providers.base import Message
 from .providers.plans import Plan
-from .services import accounts, desktop, files, mail, organizer, packs, safety, signin
+from .services import accounts, desktop, files, mail, organizer, packs, power, safety, signin
 
 
 class SettingsIn(BaseModel):
@@ -112,6 +112,10 @@ class TalkIn(BaseModel):
     conversation: int
 
 
+class HaltIn(BaseModel):
+    conversation: int | None = None  # vacío: la orden aún no llegó al ordenador
+
+
 class ReplyIn(BaseModel):
     yes: bool
     text: str = ""
@@ -200,6 +204,14 @@ def create(token: str) -> FastAPI:
         db.save_settings({"remote": body.on, **({"run_in_background": True} if body.on else {})})
         return link.public()
 
+    @app.get("/power")
+    def power_status(fresh: bool = False):
+        return {"wake": power.readiness(fresh), "opens": power.can_open()}
+
+    @app.put("/power")
+    def power_prepare(body: OnIn):
+        return {"wake": power.prepare(body.on), "opens": power.can_open()}
+
     @app.post("/link/pair")
     async def link_pair():
         link.pair()
@@ -229,7 +241,15 @@ def create(token: str) -> FastAPI:
 
     @app.get("/remote/hello")
     async def remote_hello():
-        return await remote.call("hello")
+        return await remote.hello()
+
+    @app.post("/remote/wake")
+    async def remote_wake():
+        return await remote.wake()
+
+    @app.post("/remote/open")
+    async def remote_open():
+        await remote.call("open")
 
     @app.post("/remote/chat")
     async def remote_chat(body: OrderIn):
@@ -239,8 +259,10 @@ def create(token: str) -> FastAPI:
         return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     @app.post("/remote/chat/stop")
-    async def remote_chat_stop(body: TalkIn):
-        await remote.call("halt", conversation=body.conversation)
+    async def remote_chat_stop(body: HaltIn):
+        remote.give_up()
+        if body.conversation is not None:
+            await remote.call("halt", conversation=body.conversation)
 
     @app.post("/remote/approvals/{ident}")
     async def remote_approve(ident: str):

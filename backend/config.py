@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 APP = "asistentec"
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 BEFORE = "marlo"  # el primer nombre del programa: quien ya tenía datos los conserva donde están
 PLATFORM = "android" if hasattr(sys, "getandroidapilevel") else "windows" if os.name == "nt" else "linux"
 PUBLIC = bool(os.environ.get("ASISTENTEC_PUBLIC"))  # la versión empaquetada para compartir
@@ -45,7 +45,9 @@ DEFAULTS = {
     "keep_listening": False,     # seguir escuchando tras cada respuesta
     "wake_word": False,          # escuchar siempre a la espera del nombre
     "offline": False,            # modo sin internet: bloquea cualquier proveedor remoto
-    "screen_control": True,      # puede pedir manejar ratón y teclado; siempre con permiso para cada tarea
+    "screen_control": True,      # puede manejar ratón y teclado; pide permiso para cada tarea, salvo con trust
+    "trust": False,              # hace las acciones delicadas sin preguntar cada vez
+    "unlock": False,             # abre la sesión bloqueada cuando lo necesita una orden del teléfono
     "run_in_background": False,
     "remote": False,             # recibir órdenes de los teléfonos unidos (solo en el ordenador)
     "near": {},                  # última dirección de cada teléfono unido
