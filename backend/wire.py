@@ -5,6 +5,9 @@ conexión y se demuestra a la vez quién llama y quién contesta (TLS-PSK con in
 llave después se puede leer lo ya hablado). Para unirse por primera vez, la llave sale del código que enseña el ordenador.
 
 Cada conexión lleva una sola petición: una línea JSON de ida y una o varias de vuelta.
+
+Da igual cuál de los dos abra la conexión. Muchos ordenadores tienen un cortafuegos que descarta lo que llega de fuera pero
+deja salir, así que el teléfono llama y, a la vez, pide que le llamen a él. La llave y quién la demuestra no cambian.
 """
 import asyncio
 import hashlib
@@ -12,12 +15,16 @@ import json
 import re
 import secrets
 import ssl
+import struct
 
 from .errors import Friendly
 
 PORT = 47624
 PORTS = range(PORT, PORT + 10)  # por si otro programa ya usa el primero
 GREETING = b"asistentec?"
+KNOCK = b"asistentec!"  # el ordenador avisa de que está ahí; al salir de él, el cortafuegos deja pasar la respuesta
+MEET = ("224.0.0.251", 5353)  # donde se buscan las impresoras y los televisores: los cortafuegos lo suelen dejar pasar
+SERVICE = b"\x0b_asistentec\x04_tcp\x05local\x00"
 LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # sin las que se confunden: I, L, O, U
 CODE = 12  # letras: 60 bits, imposibles de adivinar en los minutos que vale
 LONGEST = 256 * 1024  # lo máximo que puede ocupar una petición
@@ -61,6 +68,20 @@ def read_label(text: str) -> tuple[str, list[tuple[str, int]]]:
     if version != "1":
         raise Friendly("El teléfono y el ordenador tienen versiones distintas de Asistentec. Actualiza los dos.", "version")
     return clean_code(code), found
+
+
+def request(want: str, port: int, once: str) -> bytes:
+    """«Llámame a este puerto», con la forma de una pregunta mDNS corriente para no confundir a los demás aparatos."""
+    name = f"{port}-{once}-{want}".encode()
+    return struct.pack(">6H", 0, 0, 1, 0, 0, 0) + bytes([len(name)]) + name + SERVICE + struct.pack(">2H", 12, 1)
+
+
+def requested(data: bytes) -> tuple[str, int, str] | None:
+    """A quién busca, en qué puerto espera y la marca de esa petición. None si es otra cosa."""
+    if len(data) > 120 or SERVICE not in data:
+        return None
+    m = re.fullmatch(rb"(\d{4,5})-([0-9a-f]{8})-([0-9a-z]{4,32})", data[13:13 + data[12]])
+    return (m[3].decode(), int(m[1]), m[2].decode()) if m and 1024 <= int(m[1]) < 65536 else None
 
 
 def _context(side: int) -> ssl.SSLContext:

@@ -25,6 +25,13 @@ class Codes(unittest.TestCase):
             with self.assertRaises(Friendly):
                 wire.clean_code(bad)
 
+    def test_asking_for_a_call(self):
+        sent = wire.request("ab" * 16, 40123, "0011aabb")
+        self.assertEqual(wire.requested(sent), ("ab" * 16, 40123, "0011aabb"))
+        self.assertEqual(wire.requested(wire.request(wire.PAIR, 40123, "0011aabb"))[0], wire.PAIR)
+        for other in (b"", wire.KNOCK, wire.GREETING + b"unir", sent[:30], sent + b"x" * 90, wire.request("ab" * 16, 80, "0011aabb"), wire.request("ab" * 16, 99999, "0011aabb"), b"\xff" * 12 + b"\xff" + wire.SERVICE):
+            self.assertIsNone(wire.requested(other))
+
     def test_the_drawing(self):
         code = wire.new_code()
         self.assertEqual(wire.read_label(wire.label(code, 47625, ["192.168.1.20", "10.0.0.3"])), (code, [("192.168.1.20", 47625), ("10.0.0.3", 47625)]))
@@ -46,6 +53,18 @@ class Phone(Base):
         quick = patch.object(remote, "_look_around", self.nobody)
         quick.start()
         self.addCleanup(quick.stop)
+        for name, value in (("CALLED", 1.2), ("JOINING", 1.2), ("EARS", (0,))):  # aquí las dos mitades comparten aparato
+            p = patch.object(remote, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        remote._easy = False
+        # Las pruebas no hablan con la red de verdad: solo consigo mismas.
+        say, knock = remote._Ear._say, module.link._knock
+        for owner, name, only in ((remote._Ear, "_say", lambda ear, question, place: place[0] == HERE and say(ear, question, place)),
+                                  (module.link, "_knock", lambda place: place[0] == HERE and knock(place))):
+            p = patch.object(owner, name, only)
+            p.start()
+            self.addCleanup(p.stop)
 
     @staticmethod
     async def nobody(*_):
@@ -211,6 +230,53 @@ class Phone(Base):
         self.assertEqual(remote.saved()["places"][0], [HERE, port])
         self.assertFalse(module.link.expected(wire.GREETING + b"otro"))
         self.assertFalse(module.link.expected(wire.GREETING + b"unir"))  # nadie se está uniendo
+
+    def firewall(self):
+        """Nada de lo que llama el teléfono entra en el ordenador; solo sale lo que llama el ordenador."""
+        async def silence(*_):
+            return None
+        p = patch.object(remote, "_open", silence)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_behind_a_firewall(self):
+        self.firewall()
+        code = self.join()
+        self.assertFalse(remote._easy)
+        self.assertEqual(remote.saved()["places"][0], [HERE, module.link.port])
+        self.assertEqual(self.api.get("/remote/hello").status_code, 200)
+        self.assertEqual(self.order("apunta comprar pan")[-1]["type"], "done")
+        self.assertEqual(list(module.link.near.values()), [HERE])
+        again = self.api.post("/remote/pair", json={"code": code, "address": self.place()})
+        self.assertEqual(again.json()["code"], "no_reach")  # sin nadie uniéndose, el ordenador no llama a nadie
+        self.api.delete(f"/link/devices/{self.api.get('/link').json()['devices'][0]['id']}")
+        self.assertEqual((module.link.near, self.api.get("/remote/hello").json()["code"]), ({}, "unpaired"))
+
+    def test_behind_a_firewall_with_a_wrong_code(self):
+        self.firewall()
+        self.api.post("/link/pair")
+        r = self.api.post("/remote/pair", json={"code": wire.new_code(), "address": self.place()})
+        self.assertEqual(r.json()["code"], "code")
+
+    def test_who_gets_a_call(self):
+        self.join()
+        took = []
+        with patch.object(module.link, "_take", lambda work: (took.append(1), work.close())), patch.object(module.link, "_knock", lambda _: None):
+            mine = module.link.machine
+            for place, want, once in (((HERE, 5000), "ab" * 16, "00000001"), ((HERE, 5000), wire.PAIR, "00000002"), (("8.8.8.8", 5000), mine, "00000003")):
+                module.link.call_back(place, want, 40000, once)
+            self.assertEqual(took, [])
+            for _ in range(3):  # la misma petición llega por varios caminos
+                module.link.call_back((HERE, 5000), mine, 40000, "00000004")
+        self.assertEqual(took, [1])
+
+    def test_the_reason_makes_sense(self):
+        with patch.object(remote, "addresses", lambda: ["10.0.0.5"]):
+            self.assertIn("otra red (10.0.0.x) y tu ordenador en la 192.168.1.x", remote._why([("192.168.1.22", 1)]))
+        with patch.object(remote, "addresses", lambda: ["192.168.1.87"]):
+            self.assertIn("uno vaya por cable y otro por wifi", remote._why([("192.168.1.22", 1)]))
+        with patch.object(remote, "addresses", lambda: []):
+            self.assertIn("ninguna red", remote._why([]))
 
     def test_strangers_get_nothing(self):
         for sent in (b"GET /state HTTP/1.1\r\n\r\n", b"\x16\x03\x01" + b"\0" * 60):

@@ -173,7 +173,7 @@ def create(token: str) -> FastAPI:
 
     @app.put("/settings")
     def save_settings(body: SettingsIn):
-        c = {k: v for k, v in body.changes.items() if k not in ("remote", "machine")}  # esto va por /link
+        c = {k: v for k, v in body.changes.items() if k not in ("remote", "machine", "near")}  # esto va por /link
         if c.get("language", "es") not in ("es", "en", "hi"):
             raise Friendly("Ese idioma no está disponible.")
         if c.get("character", "dino") not in ("dino", "robot", "fox", "panda", "penguin"):

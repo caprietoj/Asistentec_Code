@@ -55,7 +55,7 @@ function ComputerSide() {
           <div>
             <h2>Une tu teléfono</h2>
             <ol>
-              <li>Conecta el teléfono a la misma red que este ordenador.</li>
+              <li>Conecta el teléfono a la misma red que este ordenador. Da igual que uno vaya por cable y otro por wifi.</li>
               <li>En el teléfono, abre Asistentec y toca <b>Mi PC</b>.</li>
               <li>Toca <b>Escanear el código</b> y apunta a este dibujo.</li>
             </ol>
@@ -88,10 +88,10 @@ function ComputerSide() {
 
       {link.on && (
         <section className="group">
-          <p className="quiet">Funciona con los dos en la misma red wifi. Todo va cifrado de uno a otro, sin pasar por ningún servidor. Lo delicado sigue pidiendo permiso, en el teléfono.</p>
+          <p className="quiet">Funciona con los dos en la misma red, por cable o por wifi. Todo va cifrado de uno a otro, sin pasar por ningún servidor. Lo delicado sigue pidiendo permiso, en el teléfono.</p>
           <p className="quiet">{window.asistentec.platform === "windows"
             ? "Si Windows pregunta si permites el acceso a la red, acepta para redes privadas."
-            : `Si usas un cortafuegos, permite la entrada ${link.port} (TCP y UDP).`}</p>
+            : `Normalmente no hay que tocar el cortafuegos. Si aun así no se encuentran, permite en él la entrada ${link.port} (TCP y UDP).`}</p>
         </section>
       )}
     </Page>
@@ -165,7 +165,7 @@ function PhoneSide() {
         </label>
         <button disabled={busy || !code.trim()}>{busy ? "Uniendo…" : "Unir"}</button>
       </form>
-      <p className="quiet">Los dos tienen que estar en la misma red wifi.</p>
+      <p className="quiet">Los dos tienen que estar en la misma red. El ordenador puede ir por cable y el teléfono por wifi.</p>
     </Page>
   );
 }
@@ -208,7 +208,7 @@ function Paired() {
           <button disabled={leaving} onClick={leave}>{leaving ? "Quitando…" : "Dejar de usarlo"}</button>
         </div>
       </section>
-      <p className="quiet">El ordenador tiene que estar encendido, con Asistentec abierto, y en la misma red wifi que este teléfono.</p>
+      <p className="quiet">El ordenador tiene que estar encendido, con Asistentec abierto, y en la misma red que este teléfono, por cable o por wifi.</p>
     </Page>
   );
 }

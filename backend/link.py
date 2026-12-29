@@ -5,6 +5,7 @@ ni cuentas. Las acciones delicadas siguen pidiendo permiso; la tarjeta sale en e
 """
 import asyncio
 import contextlib
+import ipaddress
 import json
 import secrets
 import socket
@@ -21,6 +22,8 @@ from .services import screen
 PAIRING = 5 * 60  # segundos que vale un código
 MISSES = 8  # intentos fallidos antes de retirar el código
 CROWD = 24  # conexiones a la vez
+WALK = 2.5  # segundos entre dos avisos a la red mientras se une un teléfono
+VISIT = 20  # y a los teléfonos ya unidos: lo justo para que el cortafuegos no olvide el camino
 VIRTUAL = ("docker", "br-", "veth", "virbr", "lxc", "vmnet", "vboxnet")
 
 
@@ -74,6 +77,8 @@ class _Bell(asyncio.DatagramProtocol):
     def datagram_received(self, data, place):
         if self.link.expected(data):
             self.transport.sendto(json.dumps({"asistentec": self.link.port}).encode(), place)
+        elif wanted := wire.requested(data):
+            self.link.call_back(place, *wanted)
 
     def error_received(self, _):
         pass
@@ -92,6 +97,11 @@ class Link:
         self._door: asyncio.Task | None = None
         self._bell = None
         self._calls: set[asyncio.Task] = set()
+        self._meeting: socket.socket | None = None
+        self._ears = None  # el otro sitio donde se oye a los teléfonos, además de la propia entrada
+        self._walk: asyncio.Task | None = None
+        self._answered: dict[str, float] = {}  # peticiones de llamada ya atendidas
+        self.near: dict[str, str] = {}  # teléfono → su última dirección
 
     # --- Encender y apagar ---
 
@@ -126,9 +136,54 @@ class Link:
         self._door = asyncio.create_task(self._receive())
         with contextlib.suppress(OSError):  # sin esto sigue funcionando con la dirección del código
             self._bell, _ = await asyncio.get_running_loop().create_datagram_endpoint(lambda: _Bell(self), local_addr=("0.0.0.0", port))
+        with contextlib.suppress(OSError):
+            self._ears, _ = await asyncio.get_running_loop().create_datagram_endpoint(lambda: _Bell(self), sock=self._meet())
+        self._walk = asyncio.create_task(self._stroll())
+
+    def _meet(self) -> socket.socket:
+        s = self._meeting = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.setblocking(False)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # el sistema suele tener ya a alguien escuchando ahí
+            if hasattr(socket, "SO_REUSEPORT"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            # En Linux se escucha solo la dirección del grupo, para no quitarle al sistema lo que va dirigido a él.
+            s.bind((wire.MEET[0] if config.PLATFORM == "linux" else "", wire.MEET[1]))
+            return s
+        except OSError:
+            s.close()
+            raise
+
+    async def _stroll(self) -> None:
+        """Se da a conocer. Quien contesta a algo que salió de este ordenador sí puede entrar por el cortafuegos."""
+        joined, last, before = set(), 0.0, []
+        while True:
+            places = await asyncio.to_thread(addresses)
+            for a in places:
+                if self._ears and a not in joined:
+                    with contextlib.suppress(OSError):
+                        self._meeting.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(wire.MEET[0]) + socket.inet_aton(a))
+                    joined.add(a)
+            joined &= set(places)  # si vuelve a una red de antes, se apunta otra vez
+            around = set()
+            if time.monotonic() - last > VISIT or places != before:
+                before = places
+                last = time.monotonic()
+                around |= set(self.near.values())
+            if self._current():
+                for a in places:
+                    around |= {str(h) for h in ipaddress.ip_network(f"{a}/24", strict=False).hosts()}
+            for host in around - set(places):
+                self._knock((host, wire.PORT))
+            await asyncio.sleep(WALK)
+
+    def _knock(self, place: tuple[str, int]) -> None:
+        if self._bell:
+            with contextlib.suppress(OSError):
+                self._bell.sendto(wire.KNOCK, place)
 
     def _load(self) -> None:
-        self.keys = {}
+        self.keys, self.near = {}, dict(db.settings()["near"])
         for d in db.rows("SELECT id FROM devices"):
             if key := vault.get(f"device:{d['id']}"):
                 self.keys[d["id"]] = bytes.fromhex(key)
@@ -143,9 +198,13 @@ class Link:
         if self._listener:
             self._listener.close()
             self._listener = None
-        if self._bell:
-            self._bell.close()
-            self._bell = None
+        if self._walk:
+            self._walk.cancel()
+            self._walk = None
+        for ear in (self._bell, self._ears):
+            if ear:
+                ear.close()
+        self._bell = self._ears = self._meeting = None
         for call in list(self._calls):
             call.cancel()
         for writer in list(self.open):
@@ -167,6 +226,8 @@ class Link:
 
     def forget(self, ident: str) -> None:
         self.keys.pop(ident, None)
+        if self.near.pop(ident, None):
+            db.save_settings({"near": self.near})
         db.run("DELETE FROM devices WHERE id = ?", ident)
         vault.forget(f"device:{ident}")
         for card in [c for c, owner in self.cards.items() if owner == ident]:
@@ -195,8 +256,40 @@ class Link:
         """¿Preguntan por este ordenador? Solo lo saben los teléfonos unidos, o cualquiera mientras se está uniendo uno."""
         if not data.startswith(wire.GREETING) or len(data) > 80:
             return False
-        want = data[len(wire.GREETING):].decode("ascii", "ignore")
+        return self._known(data[len(wire.GREETING):].decode("ascii", "ignore"))
+
+    def _known(self, want: str) -> bool:
         return bool(self._current()) if want == wire.PAIR else want == self.machine
+
+    def call_back(self, place: tuple[str, int], want: str, port: int, once: str) -> None:
+        """Un teléfono pide que lo llamen. Solo se llama a quien lo pide, dentro de la red de casa, y una vez por petición."""
+        now = time.monotonic()
+        self._answered = {k: t for k, t in self._answered.items() if now - t < 30}
+        if once in self._answered or not self._known(want) or not ipaddress.ip_address(place[0]).is_private or len(self._calls) >= CROWD:
+            return
+        self._answered[once] = now
+        self._knock(place)  # deja abierto el camino corto para la próxima vez
+        self._take(self._dial((place[0], port), once))
+
+    async def _dial(self, place: tuple[str, int], once: str) -> None:
+        sock = socket.socket()
+        sock.setblocking(False)
+        try:
+            async with asyncio.timeout(3):
+                await asyncio.get_running_loop().sock_connect(sock, place)
+        except OSError:  # incluye que se acabe el tiempo
+            sock.close()
+            self._answered.pop(once, None)  # si lo vuelve a pedir, se intenta otra vez
+            return
+        except BaseException:
+            sock.close()
+            raise
+        await self._call(sock)
+
+    def _take(self, work) -> None:
+        call = asyncio.create_task(work)
+        self._calls.add(call)
+        call.add_done_callback(self._calls.discard)
 
     # --- Conexiones ---
 
@@ -217,9 +310,7 @@ class Link:
             if len(self._calls) >= CROWD:
                 sock.close()
                 continue
-            call = asyncio.create_task(self._call(sock))
-            self._calls.add(call)
-            call.add_done_callback(self._calls.discard)
+            self._take(self._call(sock))
 
     async def _call(self, sock: socket.socket) -> None:
         loop, who, writer = asyncio.get_running_loop(), [], None
@@ -229,8 +320,7 @@ class Link:
                 sock.setblocking(False)
                 protocol = asyncio.StreamReaderProtocol(reader)
                 transport, _ = await loop.connect_accepted_socket(lambda: protocol, sock, ssl=wire.server_context(self._key_of, who), ssl_handshake_timeout=10)
-            except (OSError, ssl.SSLError):
-                sock.close()
+            except (OSError, ssl.SSLError):  # el enchufe ya lo cierra asyncio
                 if who == [wire.PAIR] and self.pairing:
                     self.pairing.misses += 1
                     if self.pairing.misses >= MISSES:
@@ -238,6 +328,10 @@ class Link:
                 return
             writer = asyncio.StreamWriter(transport, protocol, reader, loop)
             self.open[writer] = who[0]
+            place = transport.get_extra_info("peername")[0]
+            if who[0] in self.keys and self.near.get(who[0]) != place:
+                self.near[who[0]] = place
+                db.save_settings({"near": self.near})
             request = json.loads(await asyncio.wait_for(reader.readline(), 15))
             if isinstance(request, dict):
                 await self._reply(who[0], request, writer)

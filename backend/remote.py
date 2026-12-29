@@ -4,14 +4,20 @@ import contextlib
 import json
 import platform
 import re
+import secrets
 import socket
 import ssl
+import time
 from collections.abc import AsyncIterator
 
 from . import config, vault, wire
 from .errors import Friendly
+from .link import addresses
 
 SILENCE = 5 * 60  # una IA puede tardar en pensar
+CALLED = 5  # segundos que se espera a que el ordenador llame
+JOINING = 9  # al unirse por primera vez, algo más
+EARS = (*wire.PORTS, 0)  # dónde se oye al ordenador; el primero es donde él avisa
 
 
 class _Rejected(Exception):
@@ -55,11 +61,124 @@ async def _open(place: tuple[str, int], identity: str, key: bytes, patience: flo
                 raise
     except (OSError, UnicodeError):  # incluye que se acabe el tiempo
         return None
+    return await _greet(sock, identity, key)
+
+
+async def _greet(sock: socket.socket, identity: str, key: bytes):
     try:
         return await asyncio.open_connection(sock=sock, ssl=wire.client_context(identity, key), server_hostname="", ssl_handshake_timeout=8, limit=16 * 1024 * 1024)
-    except (OSError, ssl.SSLError):
-        sock.close()
+    except (OSError, ssl.SSLError):  # asyncio ya cierra el enchufe: cerrarlo aquí también se lo quitaría a la siguiente conexión
         raise _Rejected from None
+
+
+class _Ear(asyncio.DatagramProtocol):
+    """El teléfono también espera: pide al ordenador que le llame, por si a él no le dejan entrar."""
+
+    def __init__(self):
+        self.loop = asyncio.get_running_loop()
+        self.knocks: dict[tuple[str, int], float] = {}  # ordenadores que se han dado a conocer
+        self.asking: dict[str, bytes] = {}
+        self.arrived: asyncio.Queue[tuple[socket.socket, str]] = asyncio.Queue()
+
+    async def open(self) -> None:
+        self.door = socket.socket()
+        self.door.setblocking(False)
+        self.door.bind(("0.0.0.0", 0))
+        self.door.listen(8)
+        self.port = self.door.getsockname()[1]
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setblocking(False)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        for port in EARS:
+            with contextlib.suppress(OSError):
+                s.bind(("0.0.0.0", port))
+                break
+        self.voice, _ = await self.loop.create_datagram_endpoint(lambda: self, sock=s)
+        self.waiting = asyncio.create_task(self._wait())
+
+    async def _wait(self) -> None:
+        while True:
+            try:
+                sock, place = await self.loop.sock_accept(self.door)
+            except OSError:
+                await asyncio.sleep(0.2)
+                continue
+            if self.asking:
+                self.arrived.put_nowait((sock, place[0]))
+            else:
+                sock.close()
+
+    def datagram_received(self, data, place):
+        if data == wire.KNOCK:
+            if len(self.knocks) > 20:
+                self.knocks.clear()
+            self.knocks[place] = time.monotonic()
+            for question in self.asking.values():
+                self._say(question, place)
+
+    def error_received(self, _):
+        pass
+
+    def _say(self, question: bytes, place) -> None:
+        with contextlib.suppress(OSError):
+            self.voice.sendto(question, place)
+
+    async def called(self, places, want: str, identity: str, key: bytes, patience: float):
+        """Pide la llamada por todos los caminos hasta que llega. Devuelve lo mismo que _reach, o None."""
+        once = secrets.token_hex(4)
+        question = self.asking[once] = wire.request(want, self.port, once)
+        rejected, end = False, self.loop.time() + patience
+        try:
+            while (left := end - self.loop.time()) > 0:
+                recent = [p for p, t in self.knocks.items() if time.monotonic() - t < 60]
+                for place in dict.fromkeys([*recent, *places, wire.MEET, ("255.255.255.255", wire.PORT)]):
+                    self._say(question, place)
+                try:
+                    sock, host = await asyncio.wait_for(self.arrived.get(), min(left, 0.8))
+                except TimeoutError:
+                    continue
+                try:
+                    pair = await _greet(sock, identity, key)
+                    # Su entrada es desde donde se da a conocer; no siempre es la de costumbre.
+                    port = next((p for h, p in [*reversed(self.knocks), *places] if h == host), wire.PORT)
+                    return (host, port), pair
+                except _Rejected:
+                    rejected, once_more = True, secrets.token_hex(4)
+                    self.asking.pop(once)
+                    once, end = once_more, min(end, self.loop.time() + 1.5)
+                    question = self.asking[once] = wire.request(want, self.port, once)
+            if rejected:
+                raise _Rejected
+            return None
+        finally:
+            self.asking.pop(once, None)
+            while not self.asking and not self.arrived.empty():
+                self.arrived.get_nowait()[0].close()
+
+    def close(self) -> None:
+        with contextlib.suppress(RuntimeError):  # el motor ya se estaba cerrando
+            self.waiting.cancel()
+            self.voice.close()
+        self.door.close()
+
+
+_ear: _Ear | None = None
+
+
+async def _listen() -> _Ear | None:
+    global _ear
+    if _ear and _ear.loop is not asyncio.get_running_loop():
+        _ear.close()
+        _ear = None
+    if not _ear:
+        ear = _Ear()
+        try:
+            await ear.open()
+        except OSError:
+            return None  # se sigue pudiendo llamar
+        _ear = ear
+    return _ear
 
 
 async def _look_around(want: str, seconds: float = 1.3) -> list[tuple[str, int]]:
@@ -92,23 +211,88 @@ async def _look_around(want: str, seconds: float = 1.3) -> list[tuple[str, int]]
     return found
 
 
-async def _reach(places: list[tuple[str, int]], want: str, identity: str, key: bytes):
-    """Prueba las direcciones conocidas y, si ninguna contesta, busca en la red. Devuelve la que funcionó y su conexión."""
-    rejected = False
-    tried = []
+async def _straight(places, want: str, identity: str, key: bytes):
+    """Llama a las direcciones conocidas y, si ninguna contesta, a la que se encuentre preguntando en la red."""
+    rejected, tried = False, []
     for search in (False, True):
-        for place in await _look_around(want) if search else places:
-            if place in tried:
-                continue
-            tried.append(place)
-            try:
-                if pair := await _open(place, identity, key):
-                    return place, pair
-            except _Rejected:
-                rejected = True
+        new = [p for p in (await _look_around(want) if search else places) if p not in tried]
+        tried += new
+        calls = [asyncio.create_task(_named(p, identity, key)) for p in new]
+        try:
+            for call in asyncio.as_completed(calls):
+                try:
+                    if found := await call:
+                        calls = [c for c in calls if not c.done() or c.exception() or c.result() is not found]
+                        return found
+                except _Rejected:
+                    rejected = True
+        finally:
+            _discard(calls)
     if rejected:
         raise _Rejected
     return None
+
+
+def _discard(calls) -> None:
+    """Corta las llamadas que ya no hacen falta, también las que justo acaban de contestar."""
+    def hang_up(call):
+        if not call.cancelled() and not call.exception() and call.result():
+            call.result()[1][1].close()
+    for call in calls:
+        call.cancel()
+        call.add_done_callback(hang_up)
+
+
+async def _named(place, identity, key):
+    pair = await _open(place, identity, key)
+    return pair and (place, pair)
+
+
+_easy = False  # la última vez bastó con llamar
+
+
+async def _reach(places: list[tuple[str, int]], want: str, identity: str, key: bytes, patience: float):
+    """Llama al ordenador y a la vez le pide que llame él: vale lo primero que funcione. Devuelve su dirección y la conexión."""
+    global _easy
+    ear = await _listen()
+
+    async def called():
+        if _easy:
+            await asyncio.sleep(0.5)
+        return await ear.called(places, want, identity, key, patience)
+    straight = asyncio.create_task(_straight(places, want, identity, key))
+    left, rejected, found = {straight, *([asyncio.create_task(called())] if ear else [])}, False, None
+    try:
+        while left and not found:
+            done, left = await asyncio.wait(left, timeout=1.5 if rejected else None, return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                break
+            for task in done:
+                if isinstance(task.exception(), _Rejected):
+                    rejected = True
+                elif result := task.result():
+                    if found:
+                        result[1][1].close()  # llegaron las dos a la vez: sobra una
+                    else:
+                        found, _easy = result, task is straight
+    finally:
+        _discard(left)
+    if not found and rejected:
+        raise _Rejected
+    return found
+
+
+def _why(places) -> str:
+    """Por qué puede no aparecer, con lo que se sabe de la red."""
+    own = [a.rsplit(".", 1)[0] for a in addresses()]
+    his = [p[0].rsplit(".", 1)[0] for p in places if re.fullmatch(r"[0-9.]+", p[0])]
+    if not own:
+        return "Este teléfono no está conectado a ninguna red. Conéctalo a la de tu casa."
+    if his and not set(own) & set(his):
+        return (f"Este teléfono está en otra red ({own[0]}.x) y tu ordenador en la {his[0]}.x. "
+                "Mira que no esté usando los datos móviles, una VPN o la red de invitados.")
+    return ("Da igual que uno vaya por cable y otro por wifi, pero tienen que ser del mismo router y no de la red de invitados. "
+            "Comprueba que el ordenador está encendido y con Asistentec abierto.")
 
 
 async def _connect():
@@ -117,11 +301,11 @@ async def _connect():
         raise Friendly("Todavía no has unido este teléfono con tu ordenador.", "no_pc", 409)
     places = [tuple(p) for p in pc["places"]]
     try:
-        found = await _reach(places, pc["machine"], pc["id"], bytes.fromhex(pc["key"]))
+        found = await _reach(places, pc["machine"], pc["id"], bytes.fromhex(pc["key"]), CALLED)
     except _Rejected:
         raise Friendly("Tu ordenador ya no reconoce este teléfono. Vuelve a unirlos en la sección «Mi PC».", "unpaired", 403) from None
     if not found:
-        raise Friendly("No encuentro tu ordenador. Comprueba que está encendido, con Asistentec abierto, y que los dos usan la misma red wifi.", "no_reach", 502)
+        raise Friendly(f"No encuentro tu ordenador. {_why(places)}", "no_reach", 502)
     place, pair = found
     if place != places[0]:
         _keep({**pc, "places": [place, *(p for p in places if p != place)][:6]})
@@ -196,12 +380,12 @@ async def pair(code: str, address: str = "") -> dict:
     typed = _typed(address)
     key = await asyncio.to_thread(wire.code_key, secret)
     try:
-        found = await _reach([*typed, *places], wire.PAIR, wire.PAIR, key)
+        found = await _reach([*typed, *places], wire.PAIR, wire.PAIR, key, JOINING)
     except _Rejected:
         raise Friendly("El ordenador no aceptó el código. Puede haber caducado: pide otro y vuelve a probar.", "code") from None
     if not found:
-        raise Friendly("No encuentro tu ordenador. Comprueba que los dos usan la misma red wifi"
-                       + ("." if typed or places else " o escribe también la dirección que sale junto al código."), "no_reach", 502)
+        raise Friendly(f"No encuentro tu ordenador. {_why([*typed, *places])}"
+                       + ("" if typed or places else " También puedes escribir la dirección que sale junto al código."), "no_reach", 502)
     place, connection = found
     new = await _ask(connection, {"do": "join", "name": _own_name()}, 20)
     _keep({**new, "places": list(dict.fromkeys([place, *places]))})
