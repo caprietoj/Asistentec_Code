@@ -183,6 +183,7 @@ class Control:
         self.last_pointer: tuple[int, int] | None = None
         self.target = 0  # la ventana con la que se estaba trabajando
         self.count = 0
+        self.view, self.frame = "", 0  # la última captura y su número, para quien sigue la tarea desde el teléfono
 
     # --- Lo que llama la app ---
 
@@ -201,7 +202,7 @@ class Control:
         self.job = Job(self.count, task.strip()[:2000], conversation, provider.label)
         self.stopping = threading.Event()
         self.ready, self.answered = asyncio.Event(), asyncio.Event()
-        self.last_pointer, self.target = None, 0
+        self.last_pointer, self.target, self.view = None, 0, ""
         self.runner = asyncio.create_task(self._run(provider, model))
         return self.job.public()
 
@@ -250,6 +251,7 @@ class Control:
             job.state, job.summary = "failed", "Algo falló al manejar la pantalla y lo he dejado."
         finally:
             self.stopping.set()
+            self.view = ""
             if watch:
                 watch.cancel()
             desk, self.desk = self.desk, None
@@ -277,6 +279,7 @@ class Control:
             job.step += 1
             job.state = "running"
             image, size, seen = await asyncio.to_thread(self.desk.picture, 2.5)
+            self.view, self.frame = image, self.frame + 1
             if mark is not None and history and not screen.differs(mark, seen):
                 history.append("(la pantalla no ha cambiado desde la captura anterior)")
             mark = seen

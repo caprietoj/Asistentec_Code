@@ -10,9 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agent, config, db, providers, tools, vault
+from . import agent, config, db, providers, remote, tools, vault
 from .control import control
 from .errors import Friendly
+from .link import link
 from .providers.base import Message
 from .services import accounts, desktop, files, mail, organizer, packs, safety
 
@@ -91,6 +92,28 @@ class AnswerIn(BaseModel):
     text: str = ""
 
 
+class OnIn(BaseModel):
+    on: bool
+
+
+class PairIn(BaseModel):
+    code: str = Field(max_length=300)
+    address: str = ""
+
+
+class OrderIn(BaseModel):
+    conversation: int | None = None
+    text: str = Field(min_length=1, max_length=20_000)
+    look: bool = False
+
+
+class ReplyIn(BaseModel):
+    yes: bool
+    text: str = ""
+    question: str = ""
+    detail: str = ""
+
+
 class Value(BaseModel):
     value: str
 
@@ -106,7 +129,13 @@ async def lifespan(_):
     db.connect()
     providers.load_all()
     watcher = asyncio.create_task(_watch_forever())
+    if db.settings()["remote"] and config.PLATFORM != "android":
+        try:
+            await link.start()
+        except Friendly as e:  # la app abre igual; en la sección se ve apagado
+            print(f"link: {e.message}", flush=True)
     yield
+    await link.stop()
     control.stop()
     watcher.cancel()
     packs.stop_llama()
@@ -139,7 +168,7 @@ def create(token: str) -> FastAPI:
 
     @app.put("/settings")
     def save_settings(body: SettingsIn):
-        c = body.changes
+        c = {k: v for k, v in body.changes.items() if k not in ("remote", "machine")}  # esto va por /link
         if c.get("language", "es") not in ("es", "en", "hi"):
             raise Friendly("Ese idioma no está disponible.")
         if c.get("character", "dino") not in ("dino", "robot", "fox", "panda", "penguin"):
@@ -152,6 +181,77 @@ def create(token: str) -> FastAPI:
                 raise Friendly("Elige una carpeta más concreta: dar acceso a todo el disco o a toda tu carpeta personal es arriesgado.")
             c["folders"] = [str(f) for f in dict.fromkeys(chosen)]
         return db.save_settings(c)
+
+    # --- En el ordenador: recibir órdenes de los teléfonos unidos ---
+
+    @app.get("/link")
+    async def link_status():
+        return link.public()
+
+    @app.put("/link")
+    async def link_switch(body: OnIn):
+        await (link.start() if body.on else link.stop())
+        # Con la ventana cerrada tiene que seguir en marcha, o el teléfono no lo encontraría.
+        db.save_settings({"remote": body.on, **({"run_in_background": True} if body.on else {})})
+        return link.public()
+
+    @app.post("/link/pair")
+    async def link_pair():
+        link.pair()
+        return link.public()
+
+    @app.delete("/link/pair")
+    async def link_unpair():
+        link.pairing = None
+
+    @app.delete("/link/devices/{ident}")
+    async def link_drop(ident: str):
+        await link.drop(ident)
+
+    # --- En el teléfono: dar órdenes al ordenador ---
+
+    @app.get("/remote")
+    def remote_saved():
+        return remote.public()
+
+    @app.post("/remote/pair")
+    async def remote_pair(body: PairIn):
+        return await remote.pair(body.code, body.address)
+
+    @app.delete("/remote")
+    async def remote_leave():
+        await remote.leave()
+
+    @app.get("/remote/hello")
+    async def remote_hello():
+        return await remote.call("hello")
+
+    @app.post("/remote/chat")
+    async def remote_chat(body: OrderIn):
+        async def lines():
+            async for event in remote.chat(body.conversation, body.text, body.look):
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    @app.post("/remote/approvals/{ident}")
+    async def remote_approve(ident: str):
+        return await remote.call("approve", 120, id=ident)
+
+    @app.delete("/remote/approvals/{ident}")
+    async def remote_reject(ident: str):
+        await remote.call("reject", id=ident)
+
+    @app.get("/remote/control")
+    async def remote_control(frame: int = -1):
+        return await remote.call("control", frame=frame)
+
+    @app.post("/remote/control/answer")
+    async def remote_answer(body: ReplyIn):
+        await remote.call("answer", yes=body.yes, text=body.text, question=body.question, detail=body.detail)
+
+    @app.post("/remote/control/stop")
+    async def remote_stop():
+        await remote.call("stop")
 
     # --- Conversación ---
 

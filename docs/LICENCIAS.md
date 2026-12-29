@@ -72,7 +72,9 @@ Python 3.14, con licencia PSF, en la compilación de python-build-standalone.
 | @fontsource-variable/baloo-2 | 6.0.1 | OFL-1.1 |
 | @types/three | 0.188.0 | MIT |
 | electron | 45.8.2 | MIT; incluye Chromium (ver LICENSES.chromium.html) |
+| jsqr | 1.4.0 | Apache-2.0 |
 | lucide-react | 1.96.0 | ISC |
+| qrcode-generator | 2.0.4 | MIT |
 | react | 19.3.1 | MIT |
 | react-dom | 19.3.1 | MIT |
 | react-markdown | 10.1.0 | MIT |

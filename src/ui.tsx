@@ -40,13 +40,15 @@ export function Extras({ turn, live }: { turn: Turn; live: boolean }) {
       {turn.error && (
         <div className="card">
           <p className="error">{turn.error}</p>
-          {setup && <button onClick={() => go("providers")}>Abrir Proveedores de IA</button>}
+          {setup && turn.far && <p className="quiet">Se arregla en el ordenador, en la sección IA.</p>}
+          {turn.code === "unpaired" && <button onClick={() => go("link")}>Abrir Mi PC</button>}
+          {setup && !turn.far && <button onClick={() => go("providers")}>Abrir Proveedores de IA</button>}
         </div>
       )}
       {turn.by && !live && (
         <p className="by" title={turn.local ? "Sin salir de tu ordenador" : "Por internet"}>
           {turn.local ? <MonitorCheck size={14} /> : <Cloud size={14} />}
-          {[...new Set(turn.actions), turn.by].join(" · ")}
+          {[...new Set(turn.actions), turn.by, ...(turn.far ? ["en tu PC"] : [])].join(" · ")}
         </p>
       )}
     </>

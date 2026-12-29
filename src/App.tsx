@@ -1,8 +1,9 @@
-import { Bell, Camera, CircleCheck, FileText, FolderOpen, History as Clock, Mail, Map, Settings2, ShieldCheck, Sparkles, Users, X } from "lucide-react";
+import { Bell, Camera, CircleCheck, FileText, FolderOpen, History as Clock, Mail, Map, MonitorSmartphone, Settings2, ShieldCheck, Sparkles, Users, X } from "lucide-react";
 import { useEffect, type ComponentType } from "react";
 import Companion from "./Companion";
 import Files from "./pages/Files";
 import History from "./pages/History";
+import Link from "./pages/Link";
 import MailPage from "./pages/Mail";
 import Meetings from "./pages/Meetings";
 import Notes from "./pages/Notes";
@@ -12,17 +13,19 @@ import Safety from "./pages/Safety";
 import See from "./pages/See";
 import SettingsPage from "./pages/Settings";
 import Tasks from "./pages/Tasks";
+import { isPhone } from "./phone";
 import { useStore, type Page } from "./store";
 
 type Section = Exclude<Page, "talk">;
 
 const DOCK: [Section, string, ComponentType<{ size?: number }>][] = [
-  ["notes", "Notas", FileText], ["meetings", "Reuniones", Users], ["tasks", "Tareas", CircleCheck], ["mail", "Correo", Mail],
+  ["link", isPhone ? "Mi PC" : "Teléfono", MonitorSmartphone], ["notes", "Notas", FileText], ["meetings", "Reuniones", Users], ["tasks", "Tareas", CircleCheck], ["mail", "Correo", Mail],
   ["files", "Archivos", FolderOpen], ["see", "Cámara", Camera], ["safety", "Seguridad", ShieldCheck], ["history", "Historial", Clock],
   ["providers", "IA", Sparkles], ["settings", "Ajustes", Settings2], ["plan", "Plan", Map],
 ];
 
 const PAGES: Record<Section, ComponentType> = {
+  link: Link,
   notes: Notes, meetings: Meetings, tasks: Tasks, mail: MailPage, files: Files, see: See, safety: Safety,
   history: History, providers: Providers, settings: SettingsPage, plan: Plan,
 };

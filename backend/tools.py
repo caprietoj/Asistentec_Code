@@ -174,13 +174,16 @@ def _look(source):
     raise Friendly("La imagen la captura la ventana, no el servidor.")
 
 
+HOW_TO_STOP = "Para pararme, mueve el ratón o pulsa Ctrl + Alt + P."
+
+
 def _control_card(a: dict) -> dict:
     found = providers.resolve("vision")
     where = f"enviaré capturas de ella a {found[0].label}" if found and not found[0].is_local else "la miraré sin que salga de tu ordenador"
     return {"title": "¿Me dejas usar tu ratón y tu teclado?",
             "detail": str(a.get("task", "")),
             "hint": f"Miraré tu pantalla y {where}: cierra antes lo que no quieras que se vea. "
-                    "Para pararme, mueve el ratón o pulsa Ctrl + Alt + P."}
+                    + HOW_TO_STOP}
 
 
 @tool("control_screen", "Pantalla manejada",

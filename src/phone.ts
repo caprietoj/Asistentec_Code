@@ -95,6 +95,7 @@ if (phone) {
       return () => due.delete(fn);
     },
     onTalk: () => () => {},
+    onChanged: () => () => {},
     onBackendDown: () => () => {},
   };
   window.asistentec = bridge;

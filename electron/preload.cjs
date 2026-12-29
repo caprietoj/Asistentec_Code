@@ -18,5 +18,6 @@ contextBridge.exposeInMainWorld("asistentec", {
   showApp: () => ipcRenderer.invoke("show-app"),
   onDue: listen("due"),
   onTalk: listen("talk"),
+  onChanged: listen("changed"),
   onBackendDown: listen("backend-down"),
 });

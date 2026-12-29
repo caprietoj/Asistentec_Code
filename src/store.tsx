@@ -1,9 +1,10 @@
 // Estado compartido: ajustes, conversación y voz. Vive por encima de las páginas para que la voz funcione en todas.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, chat, connect, over, type Job, type Alert, type Card, type Settings, type State, type Task } from "./api";
+import { api, ApiError, chat, connect, over, type Job, type Alert, type Card, type FarJob, type Hello, type MyPc, type Settings, type State, type Task } from "./api";
+import { isPhone } from "./phone";
 import { afterName, Ear, hush, micError, play, snapshot, speakable, systemVoice } from "./voice";
 
-export type Page = "talk" | "history" | "notes" | "meetings" | "tasks" | "mail" | "files" | "see" | "safety" | "providers" | "settings" | "plan";
+export type Page = "talk" | "history" | "notes" | "meetings" | "tasks" | "link" | "mail" | "files" | "see" | "safety" | "providers" | "settings" | "plan";
 export type Phase = "idle" | "waiting" | "listening" | "hearing" | "thinking" | "speaking";
 
 export interface Turn {
@@ -19,7 +20,12 @@ export interface Turn {
   local?: boolean;
   error?: string;
   code?: string;
+  /** Contestó el ordenador unido, no este teléfono. */
+  far?: boolean;
 }
+
+/** A quién van las órdenes en el teléfono: a él mismo o al ordenador unido. */
+export type Target = "here" | "pc";
 
 interface Store {
   state: State;
@@ -41,6 +47,15 @@ interface Store {
   open(conversation: number | null): Promise<void>;
   decide(turn: number, card: Card, yes: boolean): Promise<void>;
   look(turn: number, yes: boolean): Promise<void>;
+
+  pc: MyPc | null;
+  setPc(pc: MyPc | null): void;
+  target: Target;
+  setTarget(target: Target): void;
+  /** La tarea que el ordenador hace en su pantalla, seguida desde el teléfono. */
+  far: { job: Job; view: string; lost: boolean } | null;
+  answerFar(yes: boolean, text?: string): void;
+  stopFar(): void;
 
   phase: Phase;
   talk(): void;
@@ -67,8 +82,11 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   const [phase, setPhase] = useState<Phase>("idle");
 
   // Los avisos de voz llegan fuera del ciclo de React: leen siempre el valor más reciente.
-  const now = useRef({ state, conversation, busy });
-  now.current = { state, conversation, busy };
+  const [pc, setPc] = useState<MyPc | null>(null);
+  const [target, aim] = useState<Target>("here");
+  const [far, setFar] = useState<Store["far"]>(null);
+  const now = useRef({ state, conversation, busy, target });
+  now.current = { state, conversation, busy, target };
   const ear = useRef<Ear | null>(null);
   const attentive = useRef(false); // true: la próxima frase es para el asistente, sin decir su nombre
   const patience = useRef(0); // si nadie habla, el micrófono se cierra solo
@@ -99,12 +117,18 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   }, [refresh, fail]);
 
   useEffect(() => {
-    connect().then(refresh).catch((e) => setBroken(e.message));
+    connect().then(refresh).then(async () => {
+      if (!isPhone) return;
+      const known = await api.get<MyPc | null>("/remote");
+      setPc(known);
+      if (known && localStorage.getItem("target") === "pc") setTarget("pc");
+    }).catch((e) => setBroken(e.message));
     const off = [
       window.asistentec.onDue((d) => {
         setDue(d);
         setChanges((n) => n + 1);
       }),
+      window.asistentec.onChanged(() => setChanges((n) => n + 1)),
       window.asistentec.onBackendDown(() => setBroken("El motor interno se ha cerrado. Cierra la app y vuelve a abrirla.")),
     ];
     return () => off.forEach((f) => f());
@@ -171,21 +195,23 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     }
   }, [fail]);
 
-  const ask = useCallback(async (text: string, images: string[] = []) => {
+  const ask = useCallback(async (text: string, images: string[] = [], look = false) => {
     text = text.trim();
     if (!text || now.current.busy) return;
+    if (images.length && now.current.target === "pc") setTarget("here"); // las fotos del teléfono las mira el teléfono
+    const away = now.current.target === "pc";
     const mine = ++session.current;
     hush();
     if (ear.current) ear.current.muted = true;
     now.current.busy = true;
     setBusy(true);
     setPhase("thinking");
-    const reply = turn("assistant", "");
+    const reply = { ...turn("assistant", ""), far: away };
     const update = (fn: (t: Turn) => Turn) => setTurns((all) => all.map((t) => (t.key === reply.key ? fn(t) : t)));
     setTurns((all) => [...all, turn("user", text, images), reply]);
     let spoken = "";
     try {
-      for await (const e of chat({ conversation: now.current.conversation, text, images })) {
+      for await (const e of away ? chat("/remote/chat", { conversation: now.current.conversation, text, look }) : chat("/chat", { conversation: now.current.conversation, text, images })) {
         if (e.type === "start") {
           now.current.conversation = e.conversation;
           setConversation(e.conversation);
@@ -342,6 +368,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   // --- Conversación ---
 
   const open = useCallback(async (id: number | null) => {
+    if (id !== null) setTarget("here"); // el historial del teléfono es suyo
     session.current++;
     hush();
     try {
@@ -354,13 +381,78 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     }
   }, [fail]);
 
+  /** Mira cada poco cómo va la tarea en el ordenador, hasta que termina. */
+  const follow = useCallback(async (job: Job): Promise<Job> => {
+    let view = "", frame = -1, misses = 0;
+    setFar({ job, view, lost: false });
+    try {
+      while (!over(job)) {
+        await new Promise((r) => setTimeout(r, 700));
+        try {
+          const next = await api.get<FarJob | null>(`/remote/control?frame=${frame}`);
+          if (!next || next.ident !== job.ident) throw new ApiError("Tu ordenador dejó la tarea a medias.");
+          misses = 0;
+          frame = next.frame;
+          view = next.view || view;
+          job = next;
+          setFar({ job, view, lost: false });
+        } catch (e) {
+          // Un corte breve de la wifi no es el final: la tarea sigue en el ordenador.
+          if (!(e instanceof ApiError) || e.code !== "no_reach" || ++misses > 10) throw e;
+          setFar({ job, view, lost: true });
+        }
+      }
+      return job;
+    } finally {
+      setFar(null);
+    }
+  }, []);
+
+  const answerFar = useCallback((yes: boolean, text = "") => {
+    setFar((f) => {
+      if (f) api.post("/remote/control/answer", { yes, text, question: f.job.question, detail: f.job.detail }).catch(fail);
+      return f && { ...f, job: { ...f.job, state: "running", question: "", detail: "" } };
+    });
+  }, [fail]);
+  const stopFar = useCallback(() => void api.post("/remote/control/stop").catch(fail), [fail]);
+
+  const setTarget = useCallback((next: Target) => {
+    if (next === now.current.target || now.current.busy) return;
+    session.current++;
+    hush();
+    now.current.target = next;
+    now.current.conversation = null;
+    localStorage.setItem("target", next);
+    aim(next);
+    setTurns([]);
+    setConversation(null);
+    if (next === "here") return;
+    api.get<Hello>("/remote/hello").then(async ({ job }) => {
+      // Si el ordenador ya estaba con una tarea, se sigue desde donde vaya.
+      if (!job || now.current.busy || now.current.target !== "pc") return;
+      now.current.busy = true;
+      setBusy(true);
+      setPhase("thinking");
+      try {
+        const end = await follow(job);
+        setTurns((all) => [...all, { ...turn("assistant", end.summary), far: true, by: end.by, actions: ["Pantalla manejada"] }]);
+      } finally {
+        now.current.busy = false;
+        setBusy(false);
+        setPhase("idle");
+      }
+    }).catch(fail);
+  }, [fail, follow]);
+
   const decide = useCallback(async (key: number, card: Card, yes: boolean) => {
+    const away = now.current.target === "pc";
+    const base = away ? "/remote" : "";
     const mark = (state: Turn["cards"][0]["state"], note?: string) =>
       setTurns((all) => all.map((t) => (t.key === key ? { ...t, cards: t.cards.map((c) => (c.id === card.id ? { ...c, state, note } : c)) } : t)));
     mark("busy");
     try {
       if (yes && card.tool === "control_screen") {
-        const { result } = await api.post<{ result: Job }>(`/approvals/${card.id}`);
+        const { result } = await api.post<{ result: Job }>(`${base}/approvals/${card.id}`);
         mark("busy", "En ello…");
         const mine = ++session.current;
         now.current.busy = true;
@@ -369,13 +461,16 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
         if (ear.current) ear.current.muted = true;
         let job = result;
         try {
-          await window.asistentec.control();
-          while (!over(job)) {
-            await new Promise((r) => setTimeout(r, 500));
-            job = await api.get<Job>("/control");
+          if (away) job = await follow(job);
+          else {
+            await window.asistentec.control();
+            while (!over(job)) {
+              await new Promise((r) => setTimeout(r, 500));
+              job = await api.get<Job>("/control");
+            }
           }
         } catch (e) {
-          await api.post("/control/stop").catch(() => {});
+          if (!away) await api.post("/control/stop").catch(() => {}); // a distancia, el ordenador tiene su propio panel
           throw e;
         } finally {
           now.current.busy = false;
@@ -383,29 +478,34 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
           setPhase("idle");
         }
         mark(job.state === "failed" ? "failed" : "done", { done: "Tarea terminada", stopped: "La paré a medias" }[job.state as string] ?? "No pude terminarla");
-        setTurns((all) => [...all, { ...turn("assistant", job.summary), by: job.by, actions: ["Pantalla manejada"] }]);
+        setTurns((all) => [...all, { ...turn("assistant", job.summary), far: away, by: job.by, actions: ["Pantalla manejada"] }]);
         setChanges((n) => n + 1);
         if (mine === session.current) await speak(job.summary);
         if (mine === session.current) rest();
       } else if (yes) {
-        mark("done", (await api.post<{ label: string }>(`/approvals/${card.id}`)).label);
+        mark("done", (await api.post<{ label: string }>(`${base}/approvals/${card.id}`)).label);
         setChanges((n) => n + 1);
       } else {
-        await api.del(`/approvals/${card.id}`);
+        await api.del(`${base}/approvals/${card.id}`);
         mark("rejected");
       }
     } catch (e) {
       mark("failed", e instanceof ApiError ? e.message : "No se pudo hacer.");
       if (card.tool === "control_screen") rest();
     }
-  }, [speak, rest]);
+  }, [speak, rest, follow]);
 
   const look = useCallback(async (key: number, yes: boolean) => {
-    const asked = turns.find((t) => t.key === key)?.look;
+    const from = turns.find((t) => t.key === key);
+    const asked = from?.look;
     if (!asked) return;
     const mark = (state: "done" | "rejected") =>
       setTurns((all) => all.map((t) => (t.key === key ? { ...t, look: { ...asked, state } } : t)));
     if (!yes) return mark("rejected");
+    if (from.far) { // la foto la hace el ordenador, de su propia pantalla
+      mark("done");
+      return ask(asked.question, [], true);
+    }
     try {
       const image = asked.source === "camera" ? await snapshot() : await window.asistentec.captureScreen();
       if (!image) throw new ApiError("Tu escritorio no permitió capturar la pantalla.");
@@ -419,7 +519,8 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   const value = useMemo<Store>(() => ({
     state: state!, page, go, refresh, save, say, fail, toast, due, clearDue: () => setDue(null), changes,
     turns, conversation, busy, ask, open, decide, look, phase, talk, stopVoice,
-  }), [state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, talk, stopVoice]);
+    pc, setPc, target, setTarget, far, answerFar, stopFar,
+  }), [pc, target, setTarget, far, answerFar, stopFar, state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, talk, stopVoice]);
 
   if (broken || !state) return <>{waiting(broken)}</>;
   return <Context.Provider value={value}>{children}</Context.Provider>;

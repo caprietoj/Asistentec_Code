@@ -16,6 +16,7 @@ export interface Settings {
   offline: boolean;
   screen_control: boolean;
   run_in_background: boolean;
+  remote: boolean;
   folders: string[];
   routes: Partial<Record<Capability, { provider: string; model: string }>>;
   watch_emails: string[];
@@ -52,6 +53,23 @@ export interface Job {
   step: number;
   log: string[];
 }
+/** La misma tarea vista desde el teléfono, con la última captura si es nueva. */
+export type FarJob = Job & { frame: number; view: string };
+
+/** El ordenador, visto desde el teléfono unido. */
+export interface MyPc { pc: string; address: string }
+export interface Hello { pc: string; assistant: string; character: Character; ai: boolean; screen: boolean; job: Job | null }
+
+/** Los teléfonos, vistos desde el ordenador. */
+export interface LinkState {
+  on: boolean;
+  port: number;
+  default_port: boolean;
+  addresses: string[];
+  devices: { id: string; name: string; created: string; seen: string }[];
+  pairing: { code: string; label: string; seconds: number } | null;
+}
+
 export const over = (j: Job) => ["done", "failed", "stopped"].includes(j.state);
 
 export interface Bridge {
@@ -72,6 +90,8 @@ export interface Bridge {
   showApp(): Promise<void>;
   onDue(fn: (due: { tasks: Task[]; alerts: Alert[] }) => void): () => void;
   onTalk(fn: () => void): () => void;
+  /** Un teléfono unido ha cambiado algo en este ordenador. */
+  onChanged(fn: () => void): () => void;
   onBackendDown(fn: () => void): () => void;
 }
 
@@ -136,8 +156,8 @@ export type ChatEvent =
   | { type: "error"; message: string; code: string }
   | { type: "done"; by: string; local: boolean };
 
-export async function* chat(body: { conversation: number | null; text: string; images: string[] }): AsyncGenerator<ChatEvent> {
-  const reader = (await send("POST", "/chat", body)).body!.pipeThrough(new TextDecoderStream()).getReader();
+export async function* chat(path: "/chat" | "/remote/chat", body: { conversation: number | null; text: string; images?: string[]; look?: boolean }): AsyncGenerator<ChatEvent> {
+  const reader = (await send("POST", path, body)).body!.pipeThrough(new TextDecoderStream()).getReader();
   let rest = "";
   for (;;) {
     const { done, value } = await reader.read();

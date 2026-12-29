@@ -8,6 +8,7 @@ import threading
 import uvicorn
 
 from .api import create
+from .link import link
 
 
 def _stop_with_parent(server: uvicorn.Server) -> None:
@@ -23,6 +24,7 @@ def main() -> None:
     listener.bind(("127.0.0.1", 0))
     server = uvicorn.Server(uvicorn.Config(create(token), log_level="warning", access_log=False))
     threading.Thread(target=_stop_with_parent, args=(server,), daemon=True).start()
+    link.tell = lambda event: print(json.dumps(event), flush=True)  # la ventana lee cada línea
     print(json.dumps({"port": listener.getsockname()[1]}), flush=True)
     server.run(sockets=[listener])
 

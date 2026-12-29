@@ -74,7 +74,9 @@ function startBackend() {
       stdio: ["pipe", "pipe", "inherit"],
     });
     const timer = setTimeout(() => fail(new Error("El motor interno tardó demasiado en arrancar.")), 30000);
-    createInterface({ input: backend.stdout }).once("line", (line) => {
+    const lines = createInterface({ input: backend.stdout });
+    lines.once("line", (line) => {
+      lines.on("line", told);
       clearTimeout(timer);
       try {
         done({ port: JSON.parse(line).port, token });
@@ -89,6 +91,19 @@ function startBackend() {
       if (!quitting) win?.webContents.send("backend-down");
     });
   });
+}
+
+// Lo que el motor cuenta por su cuenta: pasa algo que ha pedido un teléfono unido.
+function told(line) {
+  let what;
+  try {
+    what = JSON.parse(line);
+  } catch {
+    return console.log(line);
+  }
+  if (what.event === "control") openPanel().catch((e) => console.error(e));
+  if (what.event === "joined") notify("Teléfono unido", `${what.name} ya puede dar órdenes a este ordenador.`);
+  if (what.event) win?.webContents.send("changed");
 }
 
 const ready = startBackend();
@@ -258,7 +273,7 @@ function placePanel({ height, side }) {
 const stopControl = () => call("/control/stop", "POST").catch(() => {});
 
 // Aparta la ventana de Asistentec y deja a la vista el panel. El motor no toca nada hasta que el panel está puesto.
-handle("control", async () => {
+async function openPanel() {
   const old = panel;
   panel = null;
   old?.destroy();
@@ -290,10 +305,11 @@ handle("control", async () => {
   await mine.loadFile(join(root, "dist", "index.html"), { hash: keys ? "panel-atajo" : "panel" });
   placePanel({ height: 150, side: "right" });
   mine.showInactive();
-  win?.minimize();
+  if (win?.isVisible()) win.minimize();
   await new Promise((r) => setTimeout(r, 700)); // que termine la animación de minimizar
   if (panel === mine) await call("/control/begin", "POST");
-});
+}
+handle("control", openPanel);
 handle("place-panel", placePanel);
 handle("show-app", show);
 

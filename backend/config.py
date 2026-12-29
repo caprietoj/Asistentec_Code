@@ -46,6 +46,8 @@ DEFAULTS = {
     "offline": False,            # modo sin internet: bloquea cualquier proveedor remoto
     "screen_control": True,      # puede pedir manejar ratón y teclado; siempre con permiso para cada tarea
     "run_in_background": False,
+    "remote": False,             # recibir órdenes de los teléfonos unidos (solo en el ordenador)
+    "machine": "",               # con qué nombre lo buscan ellos en la red; se crea la primera vez
     "folders": [],               # carpetas que el asistente puede leer y editar
     "routes": {},                # {"chat": {"provider": "...", "model": "..."}, ...}
     "watch_emails": [],          # direcciones vigiladas por si aparecen en filtraciones
