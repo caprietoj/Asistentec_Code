@@ -1,6 +1,6 @@
 // Estado compartido: ajustes, conversación y voz. Vive por encima de las páginas para que la voz funcione en todas.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, chat, connect, over, type Job, type Alert, type Card, type FarJob, type Hello, type MyPc, type Settings, type State, type Task } from "./api";
+import { api, ApiError, chat, connect, over, type Job, type Alert, type Card, type FarJob, type Hello, type MyPc, type Settings, type State, type Step, type Task } from "./api";
 import { isPhone } from "./phone";
 import { afterName, Ear, hush, micError, play, snapshot, speakable, systemVoice } from "./voice";
 
@@ -16,6 +16,9 @@ export interface Turn {
   cards: (Card & { state: "open" | "busy" | "done" | "rejected" | "failed"; note?: string })[];
   look?: { source: "camera" | "screen"; question: string; state: "open" | "done" | "rejected" };
   asked?: string[];
+  plan?: Step[];
+  /** Quedaron pasos por hacer: se ofrece seguir. */
+  unfinished?: boolean;
   by?: string;
   local?: boolean;
   error?: string;
@@ -45,6 +48,8 @@ interface Store {
   busy: boolean;
   ask(text: string, images?: string[]): Promise<void>;
   open(conversation: number | null): Promise<void>;
+  /** Para el encargo en marcha. Lo hecho queda hecho y se puede seguir después. */
+  halt(): void;
   decide(turn: number, card: Card, yes: boolean): Promise<void>;
   look(turn: number, yes: boolean): Promise<void>;
 
@@ -92,6 +97,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   const patience = useRef(0); // si nadie habla, el micrófono se cierra solo
   const byVoice = useRef(false); // en el móvil: si la última orden se dijo en voz alta
   const again = useRef(() => {});
+  const asking = useRef<number | null>(null); // la respuesta que está llegando; mientras dure, el encargo sigue
   const session = useRef(0); // cambia al cancelar, para descartar respuestas que lleguen tarde
 
   const say = useCallback((message: string, tone: "ok" | "bad" = "ok") => setToast({ id: Date.now(), message, tone }), []);
@@ -209,7 +215,8 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     const reply = { ...turn("assistant", ""), far: away };
     const update = (fn: (t: Turn) => Turn) => setTurns((all) => all.map((t) => (t.key === reply.key ? fn(t) : t)));
     setTurns((all) => [...all, turn("user", text, images), reply]);
-    let spoken = "";
+    asking.current = reply.key;
+    let spoken = "", told = 0;
     try {
       for await (const e of away ? chat("/remote/chat", { conversation: now.current.conversation, text, look }) : chat("/chat", { conversation: now.current.conversation, text, images })) {
         if (e.type === "start") {
@@ -223,22 +230,32 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
           setChanges((n) => n + 1);
         } else if (e.type === "confirm") {
           update((t) => ({ ...t, cards: [...t.cards, { ...e.card, state: "open" }] }));
+          // El encargo espera: lo dicho hasta aquí se lee ya, no al final.
+          const part = spoken.slice(told);
+          told = spoken.length;
+          if (mine === session.current) speak(part).then(() => asking.current === reply.key && setPhase("thinking"));
+        } else if (e.type === "plan") {
+          update((t) => ({ ...t, plan: e.steps }));
+        } else if (e.type === "alive") {
+          // Sigue en ello.
         } else if (e.type === "capture") {
           update((t) => ({ ...t, look: { source: e.source, question: text, state: "open" } }));
         } else if (e.type === "error") {
           update((t) => ({ ...t, error: e.message, code: e.code }));
         } else {
-          update((t) => ({ ...t, by: e.by, local: e.local }));
+          update((t) => ({ ...t, by: e.by, local: e.local, unfinished: e.unfinished }));
         }
       }
     } catch (e) {
       const known = e instanceof ApiError ? e : new ApiError("Se cortó la respuesta. Vuelve a intentarlo.");
       update((t) => ({ ...t, error: known.message, code: known.code }));
     }
+    asking.current = null;
     now.current.busy = false;
     setBusy(false);
     setChanges((n) => n + 1);
-    if (mine === session.current) await speak(spoken);
+    if (mine !== session.current) return rest(); // lo pararon a la mitad
+    await speak(spoken.slice(told));
     if (mine !== session.current) return;
     if (ear.current && now.current.state!.settings.keep_listening) {
       ear.current.muted = false;
@@ -373,7 +390,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     hush();
     try {
       const past = id === null ? [] : await api.get<{ role: Turn["role"]; text: string; meta: Record<string, any> }[]>(`/conversations/${id}`);
-      setTurns(past.map((m) => ({ ...turn(m.role, m.text), actions: m.meta.actions ?? [], asked: m.meta.asked, by: m.meta.by, local: m.meta.local })));
+      setTurns(past.map((m) => ({ ...turn(m.role, m.text), actions: m.meta.actions ?? [], asked: m.meta.asked, plan: m.meta.plan, unfinished: m.meta.unfinished, by: m.meta.by, local: m.meta.local })));
       now.current.conversation = id;
       setConversation(id);
     } catch (e) {
@@ -444,9 +461,20 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     }).catch(fail);
   }, [fail, follow]);
 
+  const halt = useCallback(() => {
+    session.current++;
+    hush();
+    const key = asking.current, id = now.current.conversation;
+    if (key === null || id === null) return;
+    setTurns((all) => all.map((t) => (t.key === key ? { ...t, cards: t.cards.map((c) => (c.state === "open" ? { ...c, state: "rejected" } : c)) } : t)));
+    api.post(now.current.target === "pc" ? "/remote/chat/stop" : "/chat/stop", { conversation: id }).catch(fail);
+  }, [fail]);
+
   const decide = useCallback(async (key: number, card: Card, yes: boolean) => {
     const away = now.current.target === "pc";
     const base = away ? "/remote" : "";
+    const goesOn = asking.current === key; // al dar el permiso, el encargo sigue solo y lo cuenta él
+    hush();
     const mark = (state: Turn["cards"][0]["state"], note?: string) =>
       setTurns((all) => all.map((t) => (t.key === key ? { ...t, cards: t.cards.map((c) => (c.id === card.id ? { ...c, state, note } : c)) } : t)));
     mark("busy");
@@ -454,7 +482,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
       if (yes && card.tool === "control_screen") {
         const { result } = await api.post<{ result: Job }>(`${base}/approvals/${card.id}`);
         mark("busy", "En ello…");
-        const mine = ++session.current;
+        const mine = goesOn ? session.current : ++session.current;
         now.current.busy = true;
         setBusy(true);
         setPhase("thinking");
@@ -473,11 +501,14 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
           if (!away) await api.post("/control/stop").catch(() => {}); // a distancia, el ordenador tiene su propio panel
           throw e;
         } finally {
-          now.current.busy = false;
-          setBusy(false);
-          setPhase("idle");
+          if (!goesOn) {
+            now.current.busy = false;
+            setBusy(false);
+            setPhase("idle");
+          }
         }
         mark(job.state === "failed" ? "failed" : "done", { done: "Tarea terminada", stopped: "La paré a medias" }[job.state as string] ?? "No pude terminarla");
+        if (goesOn) return;
         setTurns((all) => [...all, { ...turn("assistant", job.summary), far: away, by: job.by, actions: ["Pantalla manejada"] }]);
         setChanges((n) => n + 1);
         if (mine === session.current) await speak(job.summary);
@@ -491,7 +522,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
       }
     } catch (e) {
       mark("failed", e instanceof ApiError ? e.message : "No se pudo hacer.");
-      if (card.tool === "control_screen") rest();
+      if (card.tool === "control_screen" && !goesOn) rest();
     }
   }, [speak, rest, follow]);
 
@@ -501,7 +532,11 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     if (!asked) return;
     const mark = (state: "done" | "rejected") =>
       setTurns((all) => all.map((t) => (t.key === key ? { ...t, look: { ...asked, state } } : t)));
-    if (!yes) return mark("rejected");
+    if (!yes) {
+      mark("rejected");
+      if (from.plan || from.actions.length) await ask(asked.question); // a mitad de un encargo, sigue sin mirar
+      return;
+    }
     if (from.far) { // la foto la hace el ordenador, de su propia pantalla
       mark("done");
       return ask(asked.question, [], true);
@@ -518,9 +553,9 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
 
   const value = useMemo<Store>(() => ({
     state: state!, page, go, refresh, save, say, fail, toast, due, clearDue: () => setDue(null), changes,
-    turns, conversation, busy, ask, open, decide, look, phase, talk, stopVoice,
+    turns, conversation, busy, ask, open, halt, decide, look, phase, talk, stopVoice,
     pc, setPc, target, setTarget, far, answerFar, stopFar,
-  }), [pc, target, setTarget, far, answerFar, stopFar, state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, talk, stopVoice]);
+  }), [pc, target, setTarget, far, answerFar, stopFar, halt, state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, talk, stopVoice]);
 
   if (broken || !state) return <>{waiting(broken)}</>;
   return <Context.Provider value={value}>{children}</Context.Provider>;

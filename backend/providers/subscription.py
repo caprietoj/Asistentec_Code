@@ -24,7 +24,7 @@ from typing import ClassVar
 
 from ..errors import Friendly
 from . import register
-from .base import CHAT, VISION, Message, Provider, ToolCall, ToolSpec
+from .base import CHAT, VISION, Message, Provider, ToolCall, ToolSpec, effort
 
 AUTO = "automático"  # el modelo que el propio programa tenga elegido
 SILENCE = 120  # segundos sin noticias antes de darlo por colgado
@@ -236,7 +236,7 @@ class Claude(Subscription):
     def command(self, model, folder, images):
         return ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                 "--no-session-persistence", "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-                "--permission-mode", "dontAsk", "--effort", "low", "--system-prompt-file", "system.txt",
+                "--permission-mode", "dontAsk", "--effort", effort.get(), "--system-prompt-file", "system.txt",
                 *(["--model", model] if model else [])]
 
     def feed(self, prompt, images):
@@ -276,7 +276,7 @@ class Codex(Subscription):
     def command(self, model, folder, images):
         off = [a for feature in CODEX_OFF for a in ("--disable", feature)]
         return ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config",
-                "--ignore-rules", "--no-subagents", "--web-search", "disabled", *off, "--effort", "low",
+                "--ignore-rules", "--no-subagents", "--web-search", "disabled", *off, "--effort", effort.get(),
                 "-c", 'approval_policy="never"', "-c", "skills.include_instructions=false",
                 "-c", 'model_instructions_file="system.txt"', *(["--model", model] if model else []),
                 *[a for i in images for a in ("--image", i.name)], "-"]
@@ -310,7 +310,7 @@ class Grok(Subscription):
         # «--tools» vacío no quita nada: se deja una sola herramienta inofensiva y luego se quita también.
         return ["--no-auto-update", "--prompt-file", "prompt.txt", "--system-prompt-file", "system.txt", "--output-format", "streaming-json",
                 "--tools", "todo_write", "--disallowed-tools", "todo_write,search_tool,use_tool", "--disable-web-search",
-                "--no-memory", "--no-subagents", "--no-plan", "--permission-mode", "dontAsk", "--max-turns", "1", "--effort", "low",
+                "--no-memory", "--no-subagents", "--no-plan", "--permission-mode", "dontAsk", "--max-turns", "1", "--effort", effort.get(),
                 *(["--model", model] if model else [])]
 
     def read(self, event):

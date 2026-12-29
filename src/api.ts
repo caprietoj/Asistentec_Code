@@ -39,6 +39,15 @@ export interface Note { id: number; title: string; body: string; updated: string
 export interface Card { id: string; tool: string; title: string; detail: string; hint?: string }
 export interface Alert { id: number; kind: string; title: string; detail: string; created: string }
 
+/** Los pasos de un encargo largo. */
+export interface Step { step: string; state: "pending" | "doing" | "done" | "skipped" }
+export const missing = (plan?: Step[]) => plan?.filter((s) => s.state === "pending" || s.state === "doing") ?? [];
+/** «Paso 2 de 5», o vacío si no hay plan o ya está todo. */
+export function progress(plan?: Step[]): string {
+  const next = missing(plan)[0];
+  return next ? `Paso ${plan!.indexOf(next) + 1} de ${plan!.length}` : "";
+}
+
 /** Una tarea en la que maneja el ratón y el teclado. */
 export interface Job {
   ident: number;
@@ -52,6 +61,7 @@ export interface Job {
   side: "left" | "right";
   step: number;
   log: string[];
+  plan?: Step[];
 }
 /** La misma tarea vista desde el teléfono, con la última captura si es nueva. */
 export type FarJob = Job & { frame: number; view: string };
@@ -154,7 +164,9 @@ export type ChatEvent =
   | { type: "confirm"; card: Card }
   | { type: "capture"; source: "camera" | "screen" }
   | { type: "error"; message: string; code: string }
-  | { type: "done"; by: string; local: boolean };
+  | { type: "plan"; steps: Step[] }
+  | { type: "alive" }
+  | { type: "done"; by: string; local: boolean; unfinished?: boolean };
 
 export async function* chat(path: "/chat" | "/remote/chat", body: { conversation: number | null; text: string; images?: string[]; look?: boolean }): AsyncGenerator<ChatEvent> {
   const reader = (await send("POST", path, body)).body!.pipeThrough(new TextDecoderStream()).getReader();

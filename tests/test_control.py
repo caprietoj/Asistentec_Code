@@ -73,12 +73,19 @@ class Script:
 
     async def chat(self, messages, specs, model):
         self.seen.append(messages)
-        for name, args in self.turns.pop(0) if self.turns else [("done", {"summary": "fin", "success": True})]:
+        turn = self.turns.pop(0) if self.turns else [("done", {"summary": "fin", "success": True})]
+        if isinstance(turn, Friendly):
+            raise turn
+        for name, args in turn:
             yield ToolCall("c", name, args)
 
 
 def click(**more):
     return ("click", {"x": 10, "y": 20, "target": "Archivo", "why": "Abriendo el menú", **more})
+
+
+def plan(*states, **more):
+    return ("plan", {"steps": [{"step": f"paso {n}", "state": s} for n, s in enumerate(states, 1)], **more})
 
 
 DONE = [("done", {"summary": "Hecho", "success": True})]
@@ -202,9 +209,39 @@ class Control(unittest.TestCase):
         self.assertEqual(len(self.play(Script([click(), *DONE], DONE))[3].seen), 2)
 
     def test_gives_up(self):
-        job = self.play(Script(*[[click()]] * 100))[0]
-        self.assertEqual((job.state, job.step), ("failed", module.MAX_STEPS))
-        self.assertEqual(self.play(Script([], []))[0].state, "failed")
+        with patch.object(module, "MAX_STEPS", 30):
+            job = self.play(Script([plan("done", "pending")], *[[click()]] * 100))[0]
+        self.assertEqual((job.state, job.step), ("failed", 30))
+        self.assertIn("paso 2", job.summary)  # dice qué quedó por hacer
+        self.assertEqual(self.play(Script([], [], []))[0].state, "failed")
+
+    def test_plan_and_notes_travel(self):
+        job, _, did, script = self.play(Script([plan("doing", "pending", notes="El precio es 20"), click()], [click()], [plan("done", "done")], DONE))
+        self.assertEqual((job.state, len(did), [s["state"] for s in job.plan]), ("done", 2, ["done", "done"]))
+        self.assertIn("El precio es 20", script.seen[-1][1].text)
+        self.assertIn("1. [hecho] paso 1", script.seen[-1][1].text)
+
+    def test_does_not_finish_with_steps_left(self):
+        job, _, did, script = self.play(Script([plan("doing", "pending"), click()], DONE, [click()], [plan("done", "done")], DONE))
+        self.assertEqual((job.state, len(did)), ("done", 2))
+        self.assertIn("faltan pasos", script.seen[2][1].text)
+        self.assertEqual(self.play(Script([plan("pending"), click()], *[DONE] * 3))[0].state, "done")  # tampoco discute sin fin
+
+    def test_a_stumble_is_not_the_end(self):
+        with patch.object(module, "RETRY", (0.01, 0.01, 0.01)):
+            down = Friendly("No responde.", "timeout")
+            self.assertEqual(self.play(Script([click()], down, down, [click()], DONE))[0].state, "done")
+            job = self.play(Script([plan("pending"), click()], *[down] * 5))[0]
+            self.assertEqual((job.state, job.summary), ("failed", "No responde. Me quedó por hacer: paso 1."))
+            self.assertEqual(len(self.play(Script([click()], Friendly("Sin saldo.", "limit"), DONE))[3].seen), 2)
+
+    def test_a_long_memory_stays_short(self):
+        script = Script(*[[click(target=f"botón {n} " + "x" * 200)] for n in range(60)], DONE)
+        self.assertEqual(self.play(script)[0].state, "done")
+        text = script.seen[-1][1].text
+        self.assertIn("botón 0 ", text)
+        self.assertIn("botón 59 ", text)
+        self.assertLess(len(text), 20000)
 
     def test_wrong_data_goes_back_to_the_model(self):
         job, _, did, _ = self.play(Script([click(x="aquí")], [("format_disk", {})], [("click", {"x": 1})], [("key", {"keys": "ctrl+alt+f1", "why": ""})], DONE))

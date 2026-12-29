@@ -107,6 +107,10 @@ class OrderIn(BaseModel):
     look: bool = False
 
 
+class TalkIn(BaseModel):
+    conversation: int
+
+
 class ReplyIn(BaseModel):
     yes: bool
     text: str = ""
@@ -233,6 +237,10 @@ def create(token: str) -> FastAPI:
                 yield json.dumps(event, ensure_ascii=False) + "\n"
         return StreamingResponse(lines(), media_type="application/x-ndjson")
 
+    @app.post("/remote/chat/stop")
+    async def remote_chat_stop(body: TalkIn):
+        await remote.call("halt", conversation=body.conversation)
+
     @app.post("/remote/approvals/{ident}")
     async def remote_approve(ident: str):
         return await remote.call("approve", 120, id=ident)
@@ -261,6 +269,10 @@ def create(token: str) -> FastAPI:
             async for event in agent.run(body.conversation, body.text, body.images):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
         return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    @app.post("/chat/stop")
+    async def chat_stop(body: TalkIn):
+        agent.stop(body.conversation)
 
     @app.get("/conversations")
     def conversations():

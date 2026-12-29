@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from abc import ABC
 from collections.abc import AsyncIterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -14,6 +15,10 @@ from ..errors import Friendly
 
 CHAT, VISION, TRANSCRIBE, TTS, EMBED = "chat", "vision", "transcribe", "tts", "embed"
 CAPABILITIES = (CHAT, VISION, TRANSCRIBE, TTS, EMBED)
+
+
+# Cuánto debe pensar la IA antes de contestar. Lo entienden los programas de suscripción; las demás deciden solas.
+effort: ContextVar[str] = ContextVar("effort", default="low")
 
 
 @dataclass

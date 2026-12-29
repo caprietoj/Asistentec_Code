@@ -85,6 +85,7 @@ class Link:
         self.port = 0
         self.keys: dict[str, bytes] = {}
         self.pairing: Pairing | None = None
+        self.talks: dict[int, str] = {}  # conversación en marcha → teléfono que la empezó
         self.cards: dict[str, str] = {}  # permiso pendiente → teléfono que lo pidió
         self.open: dict[asyncio.StreamWriter, str] = {}
         self._listener: socket.socket | None = None
@@ -172,8 +173,13 @@ class Link:
             tools.reject(card)
             del self.cards[card]
 
+    def _hush(self, ident: str) -> None:
+        for talk in [t for t, owner in self.talks.items() if owner == ident]:
+            agent.stop(talk)
+
     async def drop(self, ident: str) -> None:
         """Quita un teléfono y corta lo que tuviera abierto."""
+        self._hush(ident)
         await asyncio.to_thread(self.forget, ident)
         for writer in [w for w, owner in self.open.items() if owner == ident]:
             writer.close()
@@ -297,7 +303,12 @@ class Link:
             case "stop":
                 control.stop()
                 return None
+            case "halt":
+                if self.talks.get(r["conversation"]) == who:
+                    agent.stop(r["conversation"])
+                return None
             case "bye":
+                self._hush(who)
                 await asyncio.to_thread(self.forget, who)
                 self.tell({"event": "changed"})
                 return None
@@ -325,13 +336,23 @@ class Link:
         except Friendly as e:
             yield {"type": "error", "message": e.message, "code": e.code}
             return
-        async for event in agent.run(conversation if type(conversation) is int else None, text, images, away=True):
+        talk = 0
+        try:
+            async for event in self._events(agent.run(conversation if type(conversation) is int else None, text, images, away=True), who):
+                if event["type"] == "start":
+                    talk = event["conversation"]
+                    self.talks[talk] = who
+                yield event
+        finally:
+            self.talks.pop(talk, None)
+
+    async def _events(self, events: AsyncIterator[dict], who: str) -> AsyncIterator[dict]:
+        """Lo que pasa en el encargo, contado para quien está en el teléfono."""
+        async for event in events:
             if event["type"] == "confirm":
                 card = event["card"]
                 self.cards[card["id"]] = who
                 event = {**event, "card": {**card, "hint": card["hint"].replace(tools.HOW_TO_STOP, "Verás aquí lo que hago y podrás pararme cuando quieras.")}}
-            elif event["type"] == "capture" and event["source"] == "camera":
-                event = {"type": "error", "message": "La cámara del ordenador solo se puede usar estando delante. Desde aquí puedo mirar su pantalla.", "code": "camera"}
             yield event
 
 

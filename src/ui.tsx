@@ -1,16 +1,35 @@
-import { Cloud, MonitorCheck } from "lucide-react";
+import { Check, Circle, CircleArrowRight, Cloud, Minus, MonitorCheck } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { missing, type Step } from "./api";
 import { useStore, type Phase, type Turn } from "./store";
 import { level } from "./voice";
 
+const MARK = { pending: Circle, doing: CircleArrowRight, done: Check, skipped: Minus };
+const SAID = { pending: "Por hacer", doing: "En marcha", done: "Hecho", skipped: "No se pudo" };
+
+/** Los pasos de un encargo largo y por cuál va. */
+export function Steps({ plan }: { plan: Step[] }) {
+  return (
+    <ol className="steps">
+      {plan.map((s, n) => {
+        const Icon = MARK[s.state];
+        return <li key={n} className={s.state}><Icon size={18} aria-label={SAID[s.state]} /><span>{s.step}</span></li>;
+      })}
+    </ol>
+  );
+}
+
 /** Lo que acompaña a una respuesta: qué hizo, permisos que pide, fallos y quién contestó. */
 export function Extras({ turn, live }: { turn: Turn; live: boolean }) {
-  const { decide, look, go } = useStore();
+  const { decide, look, go, ask, busy } = useStore();
+  const stuck = !live && (turn.unfinished || (!!turn.error && missing(turn.plan).length > 0));
   const setup = ["no_vision", "no_chat", "auth", "model", "no_pack", "sign_in", "limit", "no_program"].includes(turn.code ?? "");
   return (
     <>
+      {turn.plan && (live || stuck) && <Steps plan={turn.plan} />}
+      {stuck && <button className="primary" disabled={busy} onClick={() => ask("Sigue con lo que falta.")}>Seguir con lo que falta</button>}
       {turn.look && (
         <div className="card">
           <strong>{turn.look.source === "camera" ? "¿Me dejas mirar por la cámara?" : "¿Me dejas ver tu pantalla?"}</strong>

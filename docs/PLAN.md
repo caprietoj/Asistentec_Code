@@ -104,6 +104,7 @@ Se comparten la interfaz, los proveedores, las herramientas, las instrucciones a
 | 5. Android básico | APK con conversación, proveedores con clave, notas, tareas con alarma, correo, cámara y voz al pulsar | Hecho. Probado en un teléfono virtual |
 | 6. Android sin internet | sherpa-onnx para voz y oído, modelo pequeño opcional, palabra de activación | Pendiente |
 | 7. Android Pro | Control de pantalla con permiso paso a paso | Pendiente |
+| 3b. Encargos largos | Plan a la vista, permisos que no cortan el encargo, reintentos, parar y seguir | Hecho. Probado con Claude y OpenCode Go sin control de pantalla; con pantalla, con una IA simulada |
 | 8a. Órdenes a distancia | Dar órdenes al PC desde el teléfono por la red de casa, con conexión cifrada, permisos y vista de la tarea | Hecho. Probado con un teléfono virtual |
 | 8b. Unir los dos | Sincronización cifrada de notas y tareas; órdenes desde fuera de casa | Pendiente |
 

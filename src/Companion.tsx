@@ -1,7 +1,7 @@
 // La presencia del asistente: el personaje, lo último que ha dicho y cómo hablarle. Está en todas las secciones.
 import { ArrowUp, Keyboard, Mic, Monitor, MonitorSmartphone, RotateCcw, Smartphone, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, type Task } from "./api";
+import { api, progress, type Task } from "./api";
 import { Figure } from "./Figure";
 import { useData, useStore, type Phase } from "./store";
 import { isPhone } from "./phone";
@@ -19,7 +19,7 @@ function greeting(me: string, name: string): string {
 }
 
 export default function Companion({ home }: { home: boolean }) {
-  const { state, turns, busy, ask, open, phase, talk, stopVoice, go, pc, target, setTarget, far } = useStore();
+  const { state, turns, busy, ask, open, phase, talk, stopVoice, halt, go, pc, target, setTarget, far } = useStore();
   const { settings, ready } = state;
   const [typing, setTyping] = useState(!ready.transcribe && !isPhone);
   const [text, setText] = useState("");
@@ -29,6 +29,7 @@ export default function Companion({ home }: { home: boolean }) {
   const asked = turns.findLast((t) => t.role === "user");
   const long = (reply?.text.length ?? 0) > 150;
   const asking = !!reply?.cards.some((c) => c.state === "open") || reply?.look?.state === "open" || !!far;
+  const waits = busy && !!reply?.cards.some((c) => c.state === "open");
   const active = phase === "listening" || phase === "hearing" || phase === "speaking";
 
   // Basta con empezar a teclear: aparece el campo de texto con lo escrito.
@@ -49,7 +50,7 @@ export default function Companion({ home }: { home: boolean }) {
   useEffect(() => {
     // Con un permiso pendiente, lo que tiene que verse son sus botones.
     caption.current?.scrollTo({ top: busy || asking ? caption.current.scrollHeight : 0 });
-  }, [busy, asking, reply?.key, busy && reply?.text, far?.job.state, !far?.view]);
+  }, [busy, asking, reply?.key, busy && reply?.text, busy && reply?.plan, far?.job.state, !far?.view]);
 
   const submit = () => {
     if (!text.trim() || busy) return;
@@ -71,7 +72,7 @@ export default function Companion({ home }: { home: boolean }) {
         <button className="figure" onClick={active ? stopVoice : talk} disabled={phase === "thinking"} aria-label={active ? "Detener" : `Hablar con ${settings.assistant_name}`} tabIndex={-1}>
           <Figure who={settings.character} phase={phase} />
         </button>
-        <p className="status" role="status">{far ? "Trabajando en tu PC" : STATUS[phase]}</p>
+        <p className="status" role="status">{far ? ["Trabajando en tu PC", progress(far.job.plan)].filter(Boolean).join(". ") : waits ? "Esperando tu permiso" : (busy && progress(reply?.plan)) || STATUS[phase]}</p>
         <div className={`caption${long ? " long" : ""}${asking ? " asking" : ""}`} ref={caption} aria-live="polite">
           {far ? <FarTask /> : <>
           {asked && <p className="asked">{asked.text}</p>}
@@ -82,8 +83,8 @@ export default function Companion({ home }: { home: boolean }) {
         </div>
         {!far && <div className="controls">
           <button className="round" aria-label="Escribir" title="Escribir" aria-pressed={typing} onClick={() => { setTyping(!typing); requestAnimationFrame(() => field.current?.focus()); }}><Keyboard size={20} /></button>
-          <button className={active ? "mic on" : "mic"} disabled={phase === "thinking"} onClick={active ? stopVoice : talk} aria-label={active ? "Detener" : "Hablar"} title={active ? "Detener" : "Hablar (Ctrl+Alt+Espacio)"}>
-            {active ? <Square size={26} /> : <Mic size={32} />}
+          <button className={active || busy ? "mic on" : "mic"} onClick={busy ? halt : active ? stopVoice : talk} aria-label={busy ? "Parar" : active ? "Detener" : "Hablar"} title={busy ? "Parar" : active ? "Detener" : "Hablar (Ctrl+Alt+Espacio)"}>
+            {active || busy ? <Square size={26} /> : <Mic size={32} />}
           </button>
           <button className="round" aria-label="Empezar de nuevo" title="Empezar de nuevo" disabled={busy || !turns.length} onClick={() => open(null)}><RotateCcw size={19} /></button>
         </div>}

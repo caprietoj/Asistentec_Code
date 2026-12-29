@@ -1,3 +1,6 @@
+TRANSIENT = ("offline", "timeout", "provider")  # fallos de una IA que se pasan solos: merece la pena insistir
+
+
 class Friendly(Exception):
     """Error que se puede enseñar tal cual a la persona."""
 

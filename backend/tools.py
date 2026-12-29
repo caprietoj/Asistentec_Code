@@ -189,13 +189,14 @@ def _control_card(a: dict) -> dict:
 @tool("control_screen", "Pantalla manejada",
       "Haz una tarea usando el ratón y el teclado de la persona en sus programas y páginas web: ves la pantalla, pulsas, escribes y navegas "
       "tú, paso a paso. Úsala siempre que pidan hacer algo dentro de un programa o una web que las demás acciones no puedan hacer; ella sola "
-      "abre lo que necesite y mira la pantalla, así que no pidas antes open_app ni look. Para solo abrir un programa usa open_app.", confirm=_control_card, required=["task"],
-      task="La tarea en una o dos frases, con todos los datos que ha dado la persona")
+      "abre lo que necesite y mira la pantalla, así que no pidas antes open_app ni look. Dale de una vez todo lo que haya que hacer en la pantalla, en orden: cada llamada pide un permiso nuevo. Para solo abrir un programa usa open_app.", confirm=_control_card, required=["task"],
+      task="La tarea completa: qué hay que conseguir, los pasos en orden y todos los datos que ha dado la persona")
 async def _control_screen(task):
     return await control.start(task, talking.get())
 
 
-async def execute(name: str, args: dict):
+def check(name: str, args: dict) -> dict:
+    """Los datos que valen para la acción. Protesta si falta alguno, antes de molestar a la persona."""
     t = TOOLS.get(name)
     if not t:
         raise Friendly(f"No existe la acción «{name}».", "missing")
@@ -203,6 +204,11 @@ async def execute(name: str, args: dict):
     for k in t.spec.parameters["required"]:
         if k not in known:
             raise Friendly(f"Falta el dato «{k}».", "args")
+    return known
+
+
+async def execute(name: str, args: dict):
+    known, t = check(name, args), TOOLS[name]
     if inspect.iscoroutinefunction(t.run):
         return await t.run(**known)
     return await asyncio.to_thread(t.run, **known)
@@ -212,6 +218,19 @@ async def execute(name: str, args: dict):
 
 _pending: dict[str, tuple[float, str, dict, int | None]] = {}
 LIFETIME = 3600
+_expected: dict[str, asyncio.Future] = {}  # encargos parados a la espera de cada permiso
+
+
+def expect(ident: str) -> asyncio.Future:
+    """Se cumple cuando la persona contesta: («ok», resultado) o («no», motivo)."""
+    waiter = _expected[ident] = asyncio.get_running_loop().create_future()
+    waiter.add_done_callback(lambda _: _expected.pop(ident, None))  # también si se cansó de esperar
+    return waiter
+
+
+def _settle(waiter: asyncio.Future | None, verdict: str, value) -> None:
+    if waiter:  # la respuesta puede llegar desde otro hilo
+        waiter.get_loop().call_soon_threadsafe(lambda: waiter.done() or waiter.set_result((verdict, value)))
 
 
 def ask(name: str, args: dict, conversation: int | None = None) -> dict:
@@ -226,9 +245,18 @@ async def approve(ident: str) -> dict:
     created, name, args, conversation = _pending.pop(ident, (0, "", {}, None))
     if time.time() - created > LIFETIME:
         raise Friendly("Esa petición ya caducó. Vuelve a pedirla.", "expired", 410)
-    talking.set(conversation)
-    return {"label": TOOLS[name].label, "result": await execute(name, args)}
+    waiter = _expected.pop(ident, None)
+    waiter = None if waiter and waiter.done() else waiter
+    talking.set(None if waiter else conversation)  # si el encargo sigue, es él quien lo cuenta en el historial
+    try:
+        result = await execute(name, args)
+    except Exception as e:
+        _settle(waiter, "no", f"ERROR: {e.message if isinstance(e, Friendly) else 'no se pudo hacer.'}")
+        raise
+    _settle(waiter, "ok", result)
+    return {"label": TOOLS[name].label, "result": result}
 
 
 def reject(ident: str) -> None:
     _pending.pop(ident, None)
+    _settle(_expected.pop(ident, None), "no", "La persona no lo permitió. No lo pidas otra vez; sigue con lo demás si tiene sentido.")

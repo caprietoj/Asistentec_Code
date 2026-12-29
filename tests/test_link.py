@@ -1,14 +1,15 @@
 """Órdenes del teléfono al ordenador. Aquí los dos son el mismo motor, que se llama a sí mismo por la conexión cifrada de verdad."""
 import json
 import socket
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
-from test_backend import Base, FakeAI  # noqa: I001  (prepara también la carpeta de datos)
+from test_backend import HOME, Base, FakeAI  # noqa: I001  (prepara también la carpeta de datos)
 
 from backend import link as module
-from backend import remote, tools, vault, wire
+from backend import agent, remote, tools, vault, wire
 from backend.control import Job, control
 from backend.errors import Friendly
 
@@ -125,16 +126,52 @@ class Phone(Base):
         self.provider("openai", "/oa", model="m")
         self.join()
         FakeAI.want = {"name": "write_file", "args": {"path": "lista.txt", "text": "pan"}}
-        card = next(e["card"] for e in self.order("guarda la lista") if e["type"] == "confirm")
-        self.assertEqual(self.api.post(f"/remote/approvals/{card['id']}").json()["label"], "Archivo guardado")
-        self.assertEqual(self.api.post(f"/remote/approvals/{card['id']}").json()["code"], "expired")
-        second = next(e["card"] for e in self.order("guarda la lista") if e["type"] == "confirm")
-        self.assertEqual(self.api.delete(f"/remote/approvals/{second['id']}").status_code, 200)
-        self.assertNotIn(second["id"], tools._pending)
-        # Un permiso pedido en el ordenador no se puede dar desde un teléfono.
-        own = next(e["card"] for e in self.chat("guarda la lista") if e["type"] == "confirm")
+        replies = self.answer(True, "/remote/approvals/")
+        events = self.order("guarda la lista")
+        self.assertEqual((replies[0][1].json()["label"], self.said(events)), ("Archivo guardado", "Listo."))  # y el encargo siguió
+        self.assertEqual(self.api.post(f"/remote/approvals/{replies[0][0]}").json()["code"], "expired")
+        self.doCleanups()
+        self.setUp()
+        self.provider("openai", "/oa", model="m")
+        self.join()
+        FakeAI.want = {"name": "write_file", "args": {"path": "lista.txt", "text": "pan"}}
+        with patch.object(agent, "PATIENCE", 0.2):
+            second = next(e["card"] for e in self.order("guarda la lista") if e["type"] == "confirm")
+            self.assertEqual(self.api.delete(f"/remote/approvals/{second['id']}").status_code, 200)
+            self.assertNotIn(second["id"], tools._pending)
+            # Un permiso pedido en el ordenador no se puede dar desde un teléfono.
+            own = next(e["card"] for e in self.chat("guarda la lista") if e["type"] == "confirm")
         self.assertEqual(self.api.post(f"/remote/approvals/{own['id']}").json()["code"], "expired")
         self.assertIn(own["id"], tools._pending)
+
+    def halfway(self, act):
+        """Un encargo que espera un permiso y algo que pasa mientras tanto."""
+        self.provider("openai", "/oa", model="m")
+        self.join()
+        FakeAI.want = {"name": "write_file", "args": {"path": "nunca.txt", "text": "x"}}
+
+        def later():
+            while not tools._expected:
+                time.sleep(0.02)
+            act()
+        helper = threading.Thread(target=later)
+        helper.start()
+        events = self.order("guárdalo")
+        helper.join()
+        for _ in range(100):
+            if not agent._running:
+                break
+            time.sleep(0.02)
+        self.assertEqual((agent._running, module.link.talks, tools._expected), ({}, {}, {}))
+        self.assertFalse((HOME / "files/nunca.txt").exists())
+        return events
+
+    def test_stop_from_the_phone(self):
+        events = self.halfway(lambda: self.api.post("/remote/chat/stop", json={"conversation": max(agent._running)}))
+        self.assertEqual(self.said(events), "He parado.")
+
+    def test_removing_a_phone_stops_its_orders(self):
+        self.halfway(lambda: self.api.delete(f"/link/devices/{self.api.get('/link').json()['devices'][0]['id']}"))
 
     def test_removed_phones_stay_out(self):
         self.join()
@@ -221,7 +258,8 @@ class Phone(Base):
             self.assertEqual(self.said(self.order("¿qué hay en mi pantalla?", look=True)), "Listo.")
         self.assertIn("aW1hZ2Vu", json.dumps(FakeAI.seen[-1][2]))
         FakeAI.want = {"name": "look", "args": {"source": "camera"}}
-        self.assertEqual(self.order("mira por la cámara")[-1]["code"], "camera")
+        self.assertEqual(self.said(self.order("mira por la cámara")), "Listo.")
+        self.assertIn("solo se puede usar estando delante", json.dumps(FakeAI.seen[-1][2], ensure_ascii=False))
 
 
 if __name__ == "__main__":

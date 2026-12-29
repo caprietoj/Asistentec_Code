@@ -1,7 +1,7 @@
 {
   "name": "asistentec",
   "productName": "Asistentec",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Asistente de voz con IA para Linux: varias IA intercambiables y modo sin internet",
   "main": "electron/main.cjs",

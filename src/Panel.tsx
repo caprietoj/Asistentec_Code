@@ -1,7 +1,7 @@
 // El panel que se queda en una esquina mientras maneja la pantalla: qué hace, permisos y el botón de parar.
 import { Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, connect, over, type Job } from "./api";
+import { api, connect, over, progress, type Job } from "./api";
 import "./panel.css";
 
 const FINAL: Record<string, string> = { done: "Listo", failed: "No he podido", stopped: "Parado" };
@@ -61,6 +61,7 @@ export default function Panel({ portrait, name }: { portrait?: string; name: str
         <div>
           <strong>{finished ? FINAL[job.state] : waiting ? "Te necesito" : "Estoy usando tu pantalla"}</strong>
           <p aria-live="polite">{finished ? job.summary : waiting ? job.question : job?.doing ?? "Preparándome"}</p>
+          {!finished && !waiting && progress(job?.plan) && <small>{progress(job?.plan)}</small>}
         </div>
       </div>
       {waiting && job.detail && <pre>{job.detail}</pre>}

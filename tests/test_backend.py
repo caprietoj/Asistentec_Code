@@ -19,7 +19,8 @@ os.environ.update(ASISTENTEC_DATA_DIR=str(HOME / "data"), ASISTENTEC_FILES_DIR=s
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from backend import db, vault  # noqa: E402
+from backend import db, tools, vault  # noqa: E402
+from backend import agent  # noqa: E402
 from backend.api import create  # noqa: E402
 from backend.providers import local, subscription  # noqa: E402
 from backend.services import mail, organizer, safety  # noqa: E402
@@ -34,6 +35,7 @@ class FakeAI(BaseHTTPRequestHandler):
     want: dict | None = None
     seen: list = []
     fail = 0
+    script: list | None = None  # turnos seguidos: un texto, una lista de acciones o un número de error (solo /oa)
 
     def log_message(self, *a):
         pass
@@ -72,7 +74,14 @@ class FakeAI(BaseHTTPRequestHandler):
         text = json.dumps(body)
         answered = '"role": "tool"' in text or "functionResponse" in text
         call = cls.want if cls.want and not answered and body.get("tools") else None
-        if self.path.startswith("/oa"):
+        if cls.script is not None:
+            turn = cls.script.pop(0) if cls.script else "fin"
+            if isinstance(turn, int):
+                return self._send(b'{"error":{"message":"un momento"}}', status=turn)
+            delta = {"content": turn} if isinstance(turn, str) else {"tool_calls": [
+                {"index": n, "id": f"c{len(cls.seen)}_{n}", "function": {"name": c["name"], "arguments": json.dumps(c["args"])}} for n, c in enumerate(turn)]}
+            self._send(f"data: {json.dumps({'choices': [{'delta': delta}]})}\n\ndata: [DONE]\n\n".encode(), "text/event-stream")
+        elif self.path.startswith("/oa"):
             if call:
                 args = json.dumps(call["args"])
                 parts = [{"index": 0, "id": "c1", "function": {"name": call["name"], "arguments": args[:5]}},
@@ -134,6 +143,22 @@ class Base(unittest.TestCase):
         r = self.api.post("/chat", json={"text": text, **more})
         self.assertEqual(r.status_code, 200, r.text)
         return [json.loads(line) for line in r.text.splitlines()]
+
+    def answer(self, yes, path="/approvals/"):
+        """La persona contesta a cada permiso en cuanto sale. Devuelve lo que va contestando la app."""
+        ended, replies = threading.Event(), []
+
+        def watch():
+            seen = set()
+            while not ended.wait(0.02):
+                for ident in [i for i in list(tools._expected) if i not in seen]:
+                    seen.add(ident)
+                    replies.append((ident, (self.api.post if yes else self.api.delete)(path + ident)))
+        helper = threading.Thread(target=watch, daemon=True)
+        helper.start()
+        self.addCleanup(helper.join)
+        self.addCleanup(ended.set)
+        return replies
 
     @staticmethod
     def said(events):
@@ -302,11 +327,12 @@ class Providers(Base):
     def test_risky_actions_wait_for_approval(self):
         self.provider("openai", "/oa")
         FakeAI.want = {"name": "write_file", "args": {"path": "plan.md", "text": "contenido"}}
-        e = self.chat("escribe el plan")
+        with patch.object(agent, "PATIENCE", 0.2):  # nadie contesta: no se hace
+            e = self.chat("escribe el plan")
         card = next(x["card"] for x in e if x["type"] == "confirm")
         self.assertIn("contenido", card["detail"])
         self.assertFalse((HOME / "files/plan.md").exists())
-        self.assertEqual(self.api.post(f"/approvals/{card['id']}").status_code, 200)
+        self.assertEqual(self.api.post(f"/approvals/{card['id']}").status_code, 200)  # se puede aprobar más tarde
         self.assertEqual((HOME / "files/plan.md").read_text(), "contenido")
         self.assertEqual(self.api.post(f"/approvals/{card['id']}").status_code, 410)
 
@@ -465,7 +491,8 @@ class Subscriptions(Base):
     def test_risky_actions_still_ask(self):
         self.connect("claude")
         self.mode('want {"name": "write_file", "args": {"path": "a.md", "text": "x"}}')
-        self.assertIn("confirm", [e["type"] for e in self.chat("crea a.md")])
+        with patch.object(agent, "PATIENCE", 0.2):
+            self.assertIn("confirm", [e["type"] for e in self.chat("crea a.md")])
         self.assertFalse((HOME / "files/a.md").exists())
 
     def test_own_tools_are_stopped(self):
