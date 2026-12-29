@@ -529,13 +529,13 @@ class Subscriptions(Base):
     @unittest.skipIf(WINDOWS, "la ventana de Windows no se puede sustituir")
     def test_login_opens_the_official_program(self):
         self.install("x-terminal-emulator", '#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_BOX/window.tmp"; mv "$FAKE_BOX/window.tmp" "$FAKE_BOX/window"\n')
-        self.assertEqual(self.api.post("/subscriptions/opencode-go/login").status_code, 200)
+        self.assertEqual(self.api.post("/subscriptions/copilot/login").status_code, 200)
         end = time.time() + 5
         while not (self.box / "window").exists() and time.time() < end:
             time.sleep(0.05)
         args = (self.box / "window").read_text().split("\n")
         self.assertEqual(args[0], "-e")
-        self.assertEqual(args[-7:-1], [str(self.box / "bin/opencode"), "auth", "login", "opencode", "--method", "device"])
+        self.assertEqual(args[-7:-1], [str(self.box / "bin/opencode"), "auth", "login", "github-copilot", "--method", "device"])
 
     def test_hung_program_is_closed(self):
         self.connect("grok")

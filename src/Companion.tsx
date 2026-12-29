@@ -3,6 +3,7 @@ import { ArrowUp, Keyboard, Mic, Monitor, MonitorSmartphone, RotateCcw, Smartpho
 import { useEffect, useRef, useState } from "react";
 import { api, progress, type Task } from "./api";
 import { Figure } from "./Figure";
+import { Packs } from "./pages/Providers";
 import { useData, useStore, type Phase } from "./store";
 import { isPhone } from "./phone";
 import { Extras, Text, when } from "./ui";
@@ -19,7 +20,7 @@ function greeting(me: string, name: string): string {
 }
 
 export default function Companion({ home }: { home: boolean }) {
-  const { state, turns, busy, ask, open, phase, talk, stopVoice, halt, go, pc, target, setTarget, far } = useStore();
+  const { state, turns, busy, ask, open, phase, mute, talk, stopVoice, halt, go, pc, target, setTarget, far } = useStore();
   const { settings, ready } = state;
   const [typing, setTyping] = useState(!ready.transcribe && !isPhone);
   const [text, setText] = useState("");
@@ -28,7 +29,7 @@ export default function Companion({ home }: { home: boolean }) {
   const reply = turns.findLast((t) => t.role === "assistant");
   const asked = turns.findLast((t) => t.role === "user");
   const long = (reply?.text.length ?? 0) > 150;
-  const asking = !!reply?.cards.some((c) => c.state === "open") || reply?.look?.state === "open" || !!far;
+  const asking = !!reply?.cards.some((c) => c.state === "open") || reply?.look?.state === "open" || !!far || !!mute;
   const waits = busy && !!reply?.cards.some((c) => c.state === "open");
   const active = phase === "listening" || phase === "hearing" || phase === "speaking";
 
@@ -74,7 +75,7 @@ export default function Companion({ home }: { home: boolean }) {
         </button>
         <p className="status" role="status">{far ? ["Trabajando en tu PC", progress(far.job.plan)].filter(Boolean).join(". ") : waits ? "Esperando tu permiso" : (busy && progress(reply?.plan)) || STATUS[phase]}</p>
         <div className={`caption${long ? " long" : ""}${asking ? " asking" : ""}`} ref={caption} aria-live="polite">
-          {far ? <FarTask /> : <>
+          {far ? <FarTask /> : mute ? <Mute why={mute} /> : <>
           {asked && <p className="asked">{asked.text}</p>}
           {reply?.text ? <Text>{reply.text}</Text> : !turns.length && <p className="greeting">{target === "pc" ? "¿Qué hago en tu PC?" : greeting(settings.person_name, settings.assistant_name)}</p>}
           {isPhone && home && !pc && !turns.length && <button onClick={() => go("link")}><MonitorSmartphone size={19} />Dar órdenes a mi ordenador</button>}
@@ -108,6 +109,31 @@ export default function Companion({ home }: { home: boolean }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** El micrófono no va y la persona puede arreglarlo aquí mismo. */
+function Mute({ why }: { why: "deaf" | "permission" }) {
+  const { state, say, clearMute } = useStore();
+  if (why === "permission") return (
+    <div className="card">
+      <strong>Para oírte necesito permiso para usar el micrófono</strong>
+      <p>En los ajustes de la app, entra en Permisos, Micrófono, y elige Permitir.</p>
+      <div className="row">
+        <button className="primary" onClick={() => { clearMute(); window.asistentec.openSettings?.(); }}>Abrir los ajustes</button>
+        <button onClick={clearMute}>Ahora no</button>
+      </div>
+    </div>
+  );
+  return (
+    <div className="card">
+      <strong>El reconocimiento de voz de este teléfono no responde</strong>
+      {state.settings.language === "hi"
+        ? <p>Para hablarme en hindi, activa «Servicios de voz de Google» en el teléfono o conecta Gemini.</p>
+        : <><p>Puedo escucharte con mi propio oído. Se descarga una vez y funciona sin internet, en español y en inglés.</p>
+          <Packs only="hearing" after={() => { clearMute(); say("Ya puedo oírte. Toca el micrófono y háblame."); }} /></>}
+      <button onClick={clearMute}>Ahora no</button>
+    </div>
   );
 }
 

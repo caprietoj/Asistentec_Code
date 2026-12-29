@@ -63,6 +63,9 @@ interface Store {
   stopFar(): void;
 
   phase: Phase;
+  /** Por qué no se pudo escuchar, cuando la persona puede arreglarlo. */
+  mute: "deaf" | "permission" | null;
+  clearMute(): void;
   talk(): void;
   stopVoice(): void;
 }
@@ -85,6 +88,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   const [conversation, setConversation] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [mute, setMute] = useState<Store["mute"]>(null);
 
   // Los avisos de voz llegan fuera del ciclo de React: leen siempre el valor más reciente.
   const [pc, setPc] = useState<MyPc | null>(null);
@@ -97,6 +101,7 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
   const patience = useRef(0); // si nadie habla, el micrófono se cierra solo
   const byVoice = useRef(false); // en el móvil: si la última orden se dijo en voz alta
   const again = useRef(() => {});
+  const deaf = useRef(false); // el reconocimiento de voz del teléfono no funciona: se usa otro oído
   const asking = useRef<number | null>(null); // la respuesta que está llegando; mientras dure, el encargo sigue
   const session = useRef(0); // cambia al cancelar, para descartar respuestas que lleguen tarde
 
@@ -314,7 +319,8 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     try {
       await mine.start();
     } catch (e) {
-      say(micError(e), "bad");
+      if (isPhone && e instanceof DOMException && e.name === "NotAllowedError") setMute("permission");
+      else say(micError(e), "bad");
       if (ear.current === mine) ear.current = null;
       setPhase("idle");
     }
@@ -330,16 +336,28 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
 
   const talk = useCallback(() => {
     if (!now.current.state || now.current.busy) return;
-    const s = now.current.state.settings;
-    if (window.asistentec.hear && !s.routes.transcribe) {
+    const s = now.current.state.settings, own = now.current.state.ready.transcribe;
+    setMute(null);
+    // El oído propio del teléfono no sabe hindi.
+    const other = !!own && (!!s.routes.transcribe || deaf.current || (own.local && s.language !== "hi"));
+    if (window.asistentec.hear && !other) {
       // El teléfono ya sabe escuchar: se usa su reconocimiento de voz.
       const mine = ++session.current;
       hush();
       setPhase("listening");
-      window.asistentec.hear(s.language).then(({ text, error }) => {
+      const follow = byVoice.current; // sigue la conversación sola: si nadie habla, no hay que quejarse
+      window.asistentec.hear(s.language, follow).then(({ text, error }) => {
         if (mine !== session.current) return;
         setPhase("idle");
-        if (error) return say(error, "bad");
+        if (error === "deaf") {
+          deaf.current = true;
+          if (now.current.state!.ready.transcribe) return again.current(); // hay otra IA que escucha
+          return setMute("deaf");
+        }
+        if (error === "permission") return setMute("permission");
+        if (error === "network") return say("El reconocimiento de voz del teléfono necesita internet ahora mismo.", "bad");
+        if (error === "silence" && follow) return;
+        if (error) return say("No te he oído. Acércate un poco y mira que el micrófono no esté bloqueado en los ajustes rápidos.", "bad");
         if (!text.trim()) return;
         byVoice.current = true;
         ask(text).finally(() => (byVoice.current = false));
@@ -363,6 +381,9 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
 
   useEffect(() => window.asistentec.onTalk(talk), [talk]);
   useEffect(() => { if (changes) window.asistentec.tasksChanged?.(); }, [changes]);
+
+  // En el teléfono, un encargo largo sigue aunque la persona mire otra app.
+  useEffect(() => { if (busy) { window.asistentec.hold?.("task", true); return () => void window.asistentec.hold?.("task", false); } }, [busy]);
 
   // Escucha continua: se enciende y apaga con el ajuste.
   const wake = !!state?.settings.wake_word && !!state.ready.transcribe?.local;
@@ -553,9 +574,9 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
 
   const value = useMemo<Store>(() => ({
     state: state!, page, go, refresh, save, say, fail, toast, due, clearDue: () => setDue(null), changes,
-    turns, conversation, busy, ask, open, halt, decide, look, phase, talk, stopVoice,
+    turns, conversation, busy, ask, open, halt, decide, look, phase, mute, clearMute: () => setMute(null), talk, stopVoice,
     pc, setPc, target, setTarget, far, answerFar, stopFar,
-  }), [pc, target, setTarget, far, answerFar, stopFar, halt, state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, talk, stopVoice]);
+  }), [pc, target, setTarget, far, answerFar, stopFar, halt, state, page, refresh, save, say, fail, toast, due, changes, turns, conversation, busy, ask, open, decide, look, phase, mute, talk, stopVoice]);
 
   if (broken || !state) return <>{waiting(broken)}</>;
   return <Context.Provider value={value}>{children}</Context.Provider>;

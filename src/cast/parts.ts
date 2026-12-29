@@ -5,14 +5,15 @@ import {
 } from "three";
 import { clamp, front, mix, rgb, type Field } from "./sculpt";
 
-const LAYERS = 18;
+/** Cuánto detalle se dibuja. En el teléfono, menos capas de pelo. */
+export const detail = { layers: 18 };
 
 /** Pelo corto de verdad: capas finas de la misma malla en las que solo sobreviven los mechones. */
 export function furry(geometry: BufferGeometry, long: number, dense = 46): Mesh {
-  const g = new InstancedBufferGeometry();
+  const layers = detail.layers, g = new InstancedBufferGeometry();
   g.index = geometry.index;
   for (const [name, a] of Object.entries(geometry.attributes)) g.setAttribute(name, a);
-  g.instanceCount = LAYERS;
+  g.instanceCount = layers;
   const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
   m.onBeforeCompile = (s) => {
     s.uniforms.reachMax = { value: long };
@@ -20,7 +21,7 @@ export function furry(geometry: BufferGeometry, long: number, dense = 46): Mesh 
     s.vertexShader = s.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float fur; uniform float reachMax; varying float vLayer; varying vec3 vRest;")
       .replace("#include <begin_vertex>", `vec3 transformed = position;
-        vLayer = float(gl_InstanceID) / ${LAYERS - 1}.0; vRest = position;
+        vLayer = float(gl_InstanceID) / ${layers - 1}.0; vRest = position;
         float reach = fur * reachMax;
         transformed += normal * reach * vLayer + vec3(0.0, -0.5, 0.0) * reach * vLayer * vLayer;`);
     s.fragmentShader = s.fragmentShader
@@ -35,7 +36,7 @@ export function furry(geometry: BufferGeometry, long: number, dense = 46): Mesh 
   const out = new Mesh(g, m);
   out.frustumCulled = false;
   out.receiveShadow = true;
-  // La sombra la da la malla lisa: con las capas costaría dieciocho veces más.
+  // La sombra la da la malla lisa: con las capas costaría tantas veces más como capas.
   const caster = new Mesh(geometry, new MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
   caster.castShadow = true;
   out.add(caster);

@@ -23,7 +23,7 @@ if (phone) {
     waiting.get(id)?.(value);
     waiting.delete(id);
   };
-  window.phoneLevel = (value) => (level.value = value);
+  window.phoneLevel = (value) => (level.value = Number.isFinite(value) ? value : 0); // algún reconocedor manda valores sin sentido
   // El botón Atrás cierra la sección abierta; en el inicio, sale de la app.
   window.phoneBack = () => {
     if (document.querySelector(".app.home") || !document.querySelector(".app")) return false;
@@ -83,10 +83,12 @@ if (phone) {
     openLink: (url) => call("openLink", url),
     settingsChanged: (s) => call("settings", { character: s.character }),
     tasksChanged: () => schedule().catch(() => {}),
-    hear: (language) => call("hear", language),
+    hear: (language, follow) => call("hear", language, follow),
     unhear: () => call("unhear"),
     say: (text, language) => call("say", text, language),
     unsay: () => call("unsay"),
+    hold: (why, on) => call("hold", why, on),
+    openSettings: () => call("openSettings"),
     control: async () => {},
     placePanel: async () => {},
     showApp: async () => {},

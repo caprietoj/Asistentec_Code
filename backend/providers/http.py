@@ -28,15 +28,21 @@ def explain(label: str, status: int, body: str) -> Friendly:
         data = data[0] if isinstance(data, list) else data
         error = data.get("error", data)
         detail = error.get("message", "") if isinstance(error, dict) else str(error)
+        if not detail and isinstance(data, dict):
+            detail = str(data.get("detail") or data.get("message") or "")
     except (ValueError, AttributeError, IndexError):
-        detail = body[:200]
+        error, detail = "", body[:200]
     if status in (401, 403):
-        return Friendly(f"{label} rechazó la clave. Revísala en Proveedores de IA. {detail}".strip(), "auth")
-    if status == 429:
-        return Friendly(f"{label} dice que se alcanzó el límite de uso o falta saldo. {detail}".strip(), "limit")
-    if status == 404:
-        return Friendly(f"{label} no encuentra ese modelo. Elige otro en Proveedores de IA. {detail}".strip(), "model")
-    return Friendly(f"{label} respondió con un error ({status}). {detail}".strip(), "provider", 502)
+        e = Friendly(f"{label} rechazó la clave. Revísala en Proveedores de IA. {detail}".strip(), "auth")
+    elif status in (402, 429):
+        e = Friendly(f"{label} dice que se alcanzó el límite de uso o falta saldo. {detail}".strip(), "limit")
+    elif status == 404:
+        e = Friendly(f"{label} no encuentra ese modelo. Elige otro en Proveedores de IA. {detail}".strip(), "model")
+    else:
+        e = Friendly(f"{label} respondió con un error ({status}). {detail}".strip(), "provider", 502)
+    code = error.get("code") or error.get("type") if isinstance(error, dict) else ""
+    e.detail = " ".join(str(x) for x in (code, detail) if x)
+    return e
 
 
 @asynccontextmanager

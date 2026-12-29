@@ -9,6 +9,8 @@ import { isPhone } from "../phone";
 import type { Phase } from "../store";
 import { level } from "../voice";
 import { BUILD, type Rig } from "./cast";
+import { detail } from "./parts";
+import { using } from "./sculpt";
 
 interface Pose { nod: number; tilt: number; turn: number; shut: number; left: [number, number, number]; right: [number, number, number]; gaze?: [number, number] }
 
@@ -21,6 +23,9 @@ const POSES: Record<Phase, Pose> = {
   thinking: { nod: -0.07, tilt: 0.1, turn: 0.18, shut: 0.12, left: [-1.95, 0.75, 0.2], right: [-0.35, -0.6, 0], gaze: [0.45, 0.65] },
   speaking: { nod: 0, tilt: 0, turn: 0, shut: 0, left: [-0.55, 0.1, -0.3], right: [-0.55, -0.1, 0.3] },
 };
+
+const SHARP = [2, 1.5, 1.15, 1]; // puntos por píxel en cada escalón de calidad del teléfono
+const REST = 25_000; // sin hacer nada este rato, el teléfono dibuja la mitad y ahorra batería
 
 export class Stage {
   private renderer: WebGLRenderer;
@@ -38,10 +43,18 @@ export class Stage {
   private frame = 0;
   private still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   private size: ResizeObserver;
+  // En el teléfono la calidad baja un escalón si la pantalla no llega a dibujarlo con soltura.
+  private tier = 0;
+  private pace: number[] = [];
+  private beat = 0; // último refresco de la pantalla, se dibuje o no
+  private born = performance.now();
+  private awake = performance.now(); // la última vez que pasó algo
+  private count = 0;
   phase: Phase = "idle";
 
-  constructor(private canvas: HTMLCanvasElement, who: Character) {
-    const r = (this.renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "low-power" }));
+  constructor(private canvas: HTMLCanvasElement, who: Character, pieces: BufferGeometry[]) {
+    const r = (this.renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: isPhone ? "default" : "low-power" }));
+    detail.layers = isPhone ? 9 : 18;
     r.toneMapping = NeutralToneMapping;
     r.toneMappingExposure = 1.08;
     r.shadowMap.enabled = true;
@@ -64,7 +77,7 @@ export class Stage {
     edge.position.set(4, 4.5, -5);
     this.scene.add(key, key.target, edge);
 
-    this.rig = BUILD[who]();
+    this.rig = using(pieces, BUILD[who]);
     this.rig.head.position.y = 1.72;
     this.figure.add(this.rig.body, this.rig.head, ...this.rig.arms, ...(this.rig.tail ? [this.rig.tail] : []));
     this.scene.add(this.figure, this.floor());
@@ -91,8 +104,7 @@ export class Stage {
 
   private fit(): void {
     const w = this.canvas.clientWidth || 300, h = this.canvas.clientHeight || 300;
-    // En el teléfono, menos puntos y menos fotogramas: se ve igual y cuida la batería.
-    this.renderer.setPixelRatio(isPhone ? 1.5 : Math.min(2, Math.max(1.5, devicePixelRatio)));
+    this.renderer.setPixelRatio(isPhone ? Math.min(devicePixelRatio, SHARP[Math.min(this.tier, SHARP.length - 1)]) : Math.min(2, Math.max(1.5, devicePixelRatio)));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // El personaje entero cabe siempre, sea la ventana ancha o estrecha.
@@ -108,6 +120,7 @@ export class Stage {
     this.gaze.toX = x;
     this.gaze.toY = y;
     this.glance = 4;
+    this.awake = performance.now();
     if (this.still) this.draw(0);
   }
 
@@ -115,19 +128,45 @@ export class Stage {
     const loop = (now: number) => {
       this.frame = requestAnimationFrame(loop);
       const busy = this.phase !== "idle" && this.phase !== "waiting";
-      // En reposo basta con menos fotogramas, y si no se ve, con ninguno.
-      if (document.hidden || !this.canvas.clientWidth || now - this.last < (busy ? (isPhone ? 31 : 15) : isPhone ? 47 : 31)) return;
+      if (isPhone) this.watch(now);
+      // Si no se ve, no se dibuja nada; en reposo, el ordenador dibuja la mitad de las veces.
+      if (document.hidden || !this.canvas.clientWidth || now - this.last < (isPhone ? this.rest(now, busy) : busy ? 15 : 31)) return;
       const dt = Math.min(0.1, (now - this.last) / 1000);
       this.last = now;
       this.step(dt);
+      if (isPhone) {
+        // La sombra apenas cambia entre dos fotogramas: se calcula uno sí y otro no.
+        this.renderer.shadowMap.autoUpdate = false;
+        this.renderer.shadowMap.needsUpdate = this.count++ % (this.tier > 1 ? 4 : 2) === 0;
+      }
       this.draw(now / 1000);
     };
     if (this.still) this.settle();
     else this.frame = requestAnimationFrame(loop);
   }
 
+  /** Milisegundos mínimos entre dos dibujos del teléfono. Van con holgura para caer siempre en un refresco exacto. */
+  private rest(now: number, busy: boolean): number {
+    if (this.tier >= SHARP.length) return 28; // ni en lo más ligero llega: mejor 30 regulares que 45 a saltos
+    return !busy && now - this.awake > REST ? 28 : 10;
+  }
+
+  /** Mira si la pantalla va a su ritmo y, si se le escapan fotogramas, baja la calidad un escalón. */
+  private watch(now: number): void {
+    const gap = now - this.beat;
+    this.beat = now;
+    if (gap > 250 || now - this.born < 1500) return void (this.pace = []); // recién abierta o vuelta de segundo plano
+    if (this.pace.push(gap) < 60) return;
+    const late = this.pace.filter((g) => g > 22).length;
+    this.pace = [];
+    if (late < 12 || this.tier >= SHARP.length) return;
+    this.tier++;
+    if (this.tier < SHARP.length) this.fit();
+  }
+
   set(phase: Phase): void {
     this.phase = phase;
+    this.awake = performance.now();
     if (this.still) this.settle();
   }
 

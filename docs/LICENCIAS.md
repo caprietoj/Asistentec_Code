@@ -87,12 +87,15 @@ Python 3.14, con licencia PSF, en la compilación de python-build-standalone.
 | --- | --- |
 | Chaquopy | MIT |
 | AndroidX WebKit, Activity | Apache-2.0 |
+| sherpa-onnx (con onnxruntime) | Apache-2.0; onnxruntime, MIT |
 
 ## Se descargan aparte, solo si la persona lo pide
 
 | Pieza | Licencia |
 | --- | --- |
 | Whisper small (modelo) | MIT |
+| Oído propio del teléfono (modelo NeMo FastConformer CTC en-de-es-fr, de NVIDIA, convertido por sherpa-onnx) | CC-BY-4.0 |
+| Programa de OpenCode | MIT |
 | Supertonic 3 (modelo) | OpenRAIL-M: permite uso comercial, con usos prohibidos |
 | Qwen2.5 1.5B Instruct (modelo) | Apache-2.0 |
 | llama.cpp | MIT |

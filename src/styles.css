@@ -139,10 +139,12 @@ summary { cursor: pointer; }
 .provider > span { flex: 1; min-width: 0; }
 .provider > select { width: auto; max-width: 210px; }
 .provider small, .job small, .packs small { display: block; }
+.code { letter-spacing: 0.08em; user-select: text; }
 .job { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .job > .quiet { overflow-wrap: anywhere; font-size: 15px; }
 .packs li { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .packs li > span:first-child { flex: 1; }
+@media (max-width: 520px) { .packs li:has(progress) { flex-wrap: wrap; } .packs li:has(progress) > span:first-child { flex-basis: 100%; } .packs progress { flex: 1; } }
 progress { width: 140px; height: 8px; accent-color: var(--main); }
 
 /* --- Texto con formato --- */

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 APP = "asistentec"
+VERSION = "1.3.0"
 BEFORE = "marlo"  # el primer nombre del programa: quien ya tenía datos los conserva donde están
 PLATFORM = "android" if hasattr(sys, "getandroidapilevel") else "windows" if os.name == "nt" else "linux"
 PUBLIC = bool(os.environ.get("ASISTENTEC_PUBLIC"))  # la versión empaquetada para compartir

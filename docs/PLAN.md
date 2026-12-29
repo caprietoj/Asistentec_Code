@@ -86,7 +86,7 @@ En un asistente de voz, que el micrófono funcione siempre pesa más que el tama
 
 | Opción | Veredicto |
 | --- | --- |
-| **Python dentro del teléfono** (elegida) | Un solo código para los tres sistemas. Los modelos pesados se quedan fuera: la voz y el oído los pone el teléfono, y las alarmas las guarda Android aunque la app se cierre |
+| **Python dentro del teléfono** (elegida) | Un solo código para los tres sistemas. Los modelos pesados se quedan fuera: la voz y el oído los pone el teléfono (con un oído propio de 103 MB si el suyo no funciona), y las alarmas las guarda Android aunque la app se cierre |
 | Kotlin nativo | Obliga a escribir y mantener todo dos veces. Hará falta en parte para el control de pantalla y la palabra de activación |
 | Solo una web que use tu PC | Útil como apoyo, pero deja de funcionar si el PC está apagado |
 
@@ -189,15 +189,18 @@ class MiIA(Provider):
 
 ### Usar tu suscripción en vez de una clave
 
-Cada plataforma tiene un programa oficial en el que inicias sesión con tu cuenta. Asistentec lanza ese programa, le pasa la conversación y lee la respuesta. No lee ni guarda tu contraseña ni tu sesión.
+Hay dos formas:
 
-| Plataforma | Programa oficial | Ve imágenes | Comprobado |
+- **Dentro de la app** (Linux, Windows y Android): ChatGPT y OpenCode Go dejan que otras apps abran su página de inicio de sesión en el navegador. Asistentec nunca ve tu contraseña; guarda el permiso que le dan en el llavero del sistema o en el espacio privado de la app, y lo devuelve al desconectar.
+- **Con su programa oficial** (Linux y Windows): Asistentec lanza ese programa, le pasa la conversación y lee la respuesta. No lee ni guarda tu contraseña ni tu sesión.
+
+| Plataforma | Cómo se entra | Ve imágenes | Comprobado |
 | --- | --- | --- | --- |
-| OpenCode Go | `opencode` | Según el modelo | El programa sí; una cuenta Go real, no |
-| ChatGPT | `codex`, o `opencode` si no está | Sí | El programa sí; una cuenta real, no |
+| OpenCode Go | En el navegador, o con `opencode` | Según el modelo | Con una plataforma simulada; una cuenta Go real, no |
+| ChatGPT | En el navegador, o con `codex` u `opencode` | Sí | Con una plataforma simulada; una cuenta real, no |
 | Claude | `claude` | Sí | Con una cuenta real |
 | Grok | `grok` | No | Con una cuenta real |
-| GitHub Copilot | `opencode` | Según el modelo | Sin probar con una cuenta |
+| GitHub Copilot | `opencode`, que la app descarga | Según el modelo | Sin probar con una cuenta |
 | Gemini | Ninguno | | Google no permite este uso: hace falta una clave |
 
 - **Esos programas no actúan por su cuenta.** Se les quitan sus herramientas de fábrica, trabajan en una carpeta vacía y, si anuncian o usan alguna, Asistentec corta la respuesta.
@@ -240,6 +243,7 @@ Esto es orientación, no asesoramiento legal.
 ### Las suscripciones
 
 - **Son para uso personal.** Anthropic permite que uses su programa con tu propia cuenta, pero no que una app ofrezca a otras personas entrar con la suya. Por eso las versiones para compartir no ofrecen Claude por suscripción; con clave sí funciona.
+- **ChatGPT ofrece este inicio de sesión a proyectos de código abierto.** El código es público, pero falta elegir una licencia abierta para cumplirlo del todo.
 - **OpenCode Go está pensado para programar.** Vigila los usos que se salen de lo normal. Un asistente personal hace pocas peticiones, pero su permiso para este uso no está confirmado.
 - **Google considera una infracción** usar su suscripción de Gemini desde programas de terceros. Por eso no se ofrece.
 - **Las condiciones cambian.** Revísalas de vez en cuando en la web de cada plataforma.

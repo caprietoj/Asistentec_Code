@@ -88,8 +88,40 @@ export function front(field: Field, x: number, y: number, from = 2.4): number {
   return z;
 }
 
-/** Convierte una pieza en malla (redes de superficie) y ajusta cada punto a la forma exacta. */
+let ready: BufferGeometry[] = [];
+let watch: ((g: BufferGeometry) => void) | null = null;
+let coarse = 1;
+/** Lo que se construya dentro usa estas piezas ya modeladas, en el mismo orden en que las pide la receta. */
+export function using<T>(pieces: BufferGeometry[], build: () => T): T {
+  ready = [...pieces];
+  try {
+    return build();
+  } finally {
+    ready = [];
+  }
+}
+/** Apunta cada pieza según se modela, para guardarlas al preparar la app. Con more, usa menos puntos. */
+export function recording(more: number, build: () => void): BufferGeometry[] {
+  const all: BufferGeometry[] = [];
+  watch = (g) => all.push(g);
+  coarse = more;
+  try {
+    build();
+  } finally {
+    watch = null;
+    coarse = 1;
+  }
+  return all;
+}
+
 export function mesh(field: Field, box: Box, cell: number, tint: Paint): BufferGeometry {
+  const made = ready.shift() ?? sculpt(field, box, cell * coarse, tint);
+  watch?.(made);
+  return made;
+}
+
+/** Convierte una pieza en malla (redes de superficie) y ajusta cada punto a la forma exacta. */
+function sculpt(field: Field, box: Box, cell: number, tint: Paint): BufferGeometry {
   const [x0, y0, z0] = box;
   const nx = Math.ceil((box[3] - x0) / cell) + 1, ny = Math.ceil((box[4] - y0) / cell) + 1, nz = Math.ceil((box[5] - z0) / cell) + 1;
   const at = (i: number, j: number, k: number) => i + nx * (j + ny * k);

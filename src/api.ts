@@ -90,11 +90,15 @@ export interface Bridge {
   openLink(url: string): Promise<void>;
   settingsChanged(s: Settings): Promise<void>;
   /** Solo en el móvil: la voz y los avisos los pone el propio teléfono. */
-  hear?(language: string): Promise<{ text: string; error: string }>;
+  hear?(language: string, follow: boolean): Promise<{ text: string; error: "" | "silence" | "permission" | "network" | "deaf" }>;
   unhear?(): Promise<void>;
   say?(text: string, language: string): Promise<boolean>;
   unsay?(): Promise<void>;
   tasksChanged?(): Promise<void>;
+  /** Mientras dure, Android no duerme la app aunque se cambie a otra. */
+  hold?(why: "login" | "task", on: boolean): Promise<void>;
+  /** Los ajustes de la app en Android, donde se dan los permisos. */
+  openSettings?(): Promise<void>;
   control(): Promise<void>;
   placePanel(place: { height: number; side: "left" | "right" }): Promise<void>;
   showApp(): Promise<void>;

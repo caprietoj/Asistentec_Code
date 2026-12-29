@@ -15,7 +15,8 @@ from .control import control
 from .errors import Friendly
 from .link import link
 from .providers.base import Message
-from .services import accounts, desktop, files, mail, organizer, packs, safety
+from .providers.plans import Plan
+from .services import accounts, desktop, files, mail, organizer, packs, safety, signin
 
 
 class SettingsIn(BaseModel):
@@ -381,7 +382,10 @@ def create(token: str) -> FastAPI:
         return public(providers.get(str(ident)))
 
     @app.delete("/providers/{ident}")
-    def remove_provider(ident: int):
+    async def remove_provider(ident: int):
+        gone = providers.get(str(ident))
+        if isinstance(gone, Plan):
+            await gone.sign_out()
         db.run("DELETE FROM providers WHERE id = ?", ident)
         vault.forget(f"provider:{ident}")
         routes = {k: v for k, v in db.settings()["routes"].items() if str(v.get("provider")) != str(ident)}
@@ -405,8 +409,16 @@ def create(token: str) -> FastAPI:
         return await accounts.status(ident)
 
     @app.post("/subscriptions/{ident}/login")
-    def subscription_login(ident: str):
-        accounts.login(ident)
+    async def subscription_login(ident: str):
+        return await accounts.login(ident)
+
+    @app.delete("/subscriptions/{ident}/login")
+    async def subscription_login_cancel(ident: str):
+        signin.cancel(ident)
+
+    @app.post("/subscriptions/{ident}/setup")
+    def subscription_setup(ident: str):
+        accounts.setup(ident)
 
     @app.post("/subscriptions/{ident}/connect")
     async def subscription_connect(ident: str):

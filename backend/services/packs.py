@@ -31,6 +31,16 @@ LLAMA_URL, LLAMA_SHA = {
 }.get(config.PLATFORM, ("", ""))
 
 
+# El programa oficial de OpenCode, que hace falta para GitHub Copilot. También con versión fijada y huella publicada.
+OPENCODE = "https://github.com/anomalyco/opencode/releases/download/v2.7.0/opencode-"
+OPENCODE_URL, OPENCODE_SHA = {
+    "linux": (OPENCODE + "linux-x64-baseline.tar.gz", "da3079ad0a80fa2c4c751ac5a14e1d6f7877f2529cbc417a039fe563e7171c60"),
+    "windows": (OPENCODE + "windows-x64-baseline.zip", "1f908035437f885563af1c1613b9f23d6bb88b10ce758acf3b1bc6666700b469"),
+}.get(config.PLATFORM, ("", ""))
+# El oído del teléfono, para cuando el suyo no funciona: español e inglés, sin internet.
+EAR = "sherpa-onnx-nemo-fast-conformer-ctc-en-de-es-fr-14288-int8"
+
+
 def _voice(path: str) -> list[tuple[str, str]]:
     return [(f"{VOICE}/{path}.onnx", ""), (f"{VOICE}/{path}.onnx.json", "")]
 
@@ -54,11 +64,16 @@ PACKS = {
                  "mb": 1142, "files": [
                      (LLAMA_URL, LLAMA_SHA),
                      (f"{HF}/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf", "")]},
+    "opencode": {"title": "Programa de OpenCode", "detail": "", "mb": 133, "hidden": True, "files": [(OPENCODE_URL, OPENCODE_SHA)]},
 }
+if config.PLATFORM == "android":
+    PACKS = {"hearing": {"title": "Oído propio", "detail": "Te entiende en español y en inglés aunque el reconocimiento de voz del teléfono no funcione, y sin enviar tu voz a nadie.",
+                         "mb": 103, "files": [(f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{EAR}.tar.bz2",
+                                               "ea7434ecff117272a70b8a60b70cfc2f04b9b07553aa0ecb91065b69c7b91ec5")]}}
 
-# Solo se ofrecen los que tienen con qué funcionar: en el teléfono ninguno, y Piper no va en la versión que se comparte.
+# Solo se ofrecen los que tienen con qué funcionar: Piper no va en la versión que se comparte.
 NEEDS = {"hearing": "faster_whisper", "voice-natural": "supertonic", "voice-es": "piper_tts", "voice-en": "piper_tts", "voice-hi": "piper_tts"}
-PACKS = {k: p for k, p in PACKS.items() if (config.has(NEEDS[k]) if k in NEEDS else LLAMA_URL)}
+PACKS = {k: p for k, p in PACKS.items() if config.PLATFORM == "android" or (config.has(NEEDS[k]) if k in NEEDS else LLAMA_URL)}
 
 _jobs: dict[str, dict] = {}
 _jobs_lock = threading.Lock()
@@ -74,7 +89,7 @@ def installed(pack: str) -> bool:
 
 def status() -> list[dict]:
     return [{"id": k, "title": p["title"], "detail": p["detail"], "mb": p["mb"], "installed": installed(k),
-             "job": _jobs.get(k)} for k, p in PACKS.items()]
+             "job": _jobs.get(k)} for k, p in PACKS.items() if not p.get("hidden")]
 
 
 def install(pack: str) -> None:
@@ -89,6 +104,10 @@ def install(pack: str) -> None:
             return
         _jobs[pack] = {"state": "running", "done": 0, "error": ""}
     threading.Thread(target=_work, args=(pack,), daemon=True).start()
+
+
+def job(pack: str) -> dict | None:
+    return _jobs.get(pack)
 
 
 def cancel(pack: str) -> None:
@@ -113,12 +132,14 @@ def _work(pack: str) -> None:
                 _download(url, sha, file, job)
             else:
                 job["done"] += file.stat().st_size
-            if file.name.endswith(".tar.gz") and not (target / "runtime").exists():
+            if ".tar." in file.name and not (target / "runtime").exists():
                 with tarfile.open(file) as tar:
                     tar.extractall(target / "runtime", filter="data")
             if file.suffix == ".zip" and not (target / "runtime").exists():
                 with zipfile.ZipFile(file) as z:
                     z.extractall(target / "runtime")
+            if PACKS[pack].get("hidden") or ".tar.bz2" in file.name:
+                file.unlink()  # ya está desplegado: ocuparía el doble
         (target / ".ready").touch()
         job["state"] = "done"
     except _Cancelled:

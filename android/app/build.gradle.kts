@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -20,8 +21,8 @@ android {
         applicationId = "app.asistentec"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     signingConfigs {
@@ -33,6 +34,7 @@ android {
         }
     }
     buildTypes {
+        debug { applicationIdSuffix = ".prueba" } // convive con la app de verdad
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
@@ -44,6 +46,8 @@ android {
     }
     // La misma interfaz que en el ordenador, ya construida con «npm run build».
     sourceSets.getByName("main") { assets.srcDir(layout.buildDirectory.dir("web").get().asFile) }
+    // Comprimidas: la descarga ocupa la mitad.
+    packaging { jniLibs { useLegacyPackaging = true } }
     lint { checkReleaseBuilds = false }
 }
 
@@ -62,6 +66,18 @@ chaquopy {
 dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.activity:activity:1.10.1")
+    implementation("k2-fsa:sherpa-onnx-static-link-onnxruntime:2.0.4@aar")
+}
+
+// Viene de fuera de Maven, sin firma: se comprueba su huella antes de usarlo.
+val hearing = configurations.detachedConfiguration(dependencies.create("k2-fsa:sherpa-onnx-static-link-onnxruntime:2.0.4@aar"))
+val checkHearing = tasks.register("checkHearing") {
+    val files: FileCollection = hearing
+    inputs.files(files)
+    doLast {
+        val digest = MessageDigest.getInstance("SHA-256").digest(files.singleFile.readBytes()).joinToString("") { "%02x".format(it) }
+        check(digest == "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087") { "El archivo del oído propio no es el esperado" }
+    }
 }
 
 val web = tasks.register<Sync>("web") {
@@ -78,5 +94,5 @@ val engine = tasks.register<Sync>("engine") {
     exclude("**/__pycache__/**")
     into(layout.buildDirectory.dir("engine"))
 }
-tasks.named("preBuild") { dependsOn(web, engine) }
+tasks.named("preBuild") { dependsOn(web, engine, checkHearing) }
 tasks.matching { it.name.startsWith("merge") && (it.name.endsWith("PythonSources") || it.name.endsWith("Assets")) }.configureEach { dependsOn(web, engine) }

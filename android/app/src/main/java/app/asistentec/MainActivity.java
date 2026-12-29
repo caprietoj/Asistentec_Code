@@ -5,13 +5,16 @@ import android.annotation.SuppressLint;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
+import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
@@ -45,9 +48,11 @@ import java.io.File;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** La ventana de Asistentec: enseña la interfaz, enciende el motor y presta la voz, los avisos y los permisos del teléfono. */
 public class MainActivity extends ComponentActivity {
@@ -64,6 +69,9 @@ public class MainActivity extends ComponentActivity {
     private boolean opened;
     private SpeechRecognizer ear;
     private int hearing;
+    private Runnable tired; // lo que pasa si el reconocedor se queda callado
+    private boolean windowOpen;
+    private ActivityResultLauncher<Intent> window;
     private TextToSpeech voice;
     private boolean voiceReady;
     private Runnable whenVoiceReady;
@@ -79,6 +87,15 @@ public class MainActivity extends ComponentActivity {
             java.util.function.Consumer<Boolean> next = afterAsking;
             afterAsking = null;
             if (next != null) next.accept(!result.containsValue(false));
+        });
+
+        window = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            windowOpen = false;
+            ArrayList<String> found = result.getData() == null ? null : result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            boolean good = result.getResultCode() == RESULT_OK && found != null && !found.isEmpty();
+            if (good) remember(WINDOW);
+            int code = result.getResultCode();
+            heard(hearing, good ? found.get(0) : "", good || code == RESULT_CANCELED ? "" : code == RecognizerIntent.RESULT_NO_MATCH || code == RESULT_OK ? "silence" : code == RecognizerIntent.RESULT_NETWORK_ERROR ? "network" : "deaf");
         });
 
         web = new WebView(this);
@@ -173,6 +190,10 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private void openSettings() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+    }
+
     private void reply(int id, Object value) {
         String text = value == null ? "null" : value instanceof String ? JSONObject.quote((String) value) : value.toString();
         main.post(() -> web.evaluateJavascript("window.phoneReply(" + id + "," + text + ")", null));
@@ -200,10 +221,12 @@ public class MainActivity extends ComponentActivity {
                     case "openLink": { String url = a.getString(0); main.post(() -> openLink(url)); reply(id, null); break; }
                     case "settings": character = a.getJSONObject(0).getString("character"); reply(id, null); break;
                     case "schedule": schedule(a.getJSONArray(0)); reply(id, null); break;
-                    case "hear": { String language = a.getString(0); main.post(() -> hear(id, language)); break; }
+                    case "hear": { String language = a.getString(0); boolean follow = a.getBoolean(1); main.post(() -> hear(id, language, follow)); break; }
                     case "unhear": main.post(MainActivity.this::unhear); reply(id, null); break;
                     case "say": { String text = a.getString(0), language = a.getString(1); main.post(() -> say(id, text, language)); break; }
                     case "unsay": main.post(() -> { if (voice != null) voice.stop(); }); reply(id, null); break;
+                    case "hold": { String why = a.getString(0); boolean on = a.getBoolean(1); main.post(() -> Awake.hold(MainActivity.this, why, on)); reply(id, null); break; }
+                    case "openSettings": main.post(MainActivity.this::openSettings); reply(id, null); break;
                     default: reply(id, null);
                 }
             } catch (JSONException e) {
@@ -250,51 +273,160 @@ public class MainActivity extends ComponentActivity {
                 : language.equals("hi") ? new Locale("hi", "IN") : Locale.US;
     }
 
-    private void hear(int id, String language) {
+    // Cada teléfono trae sus reconocedores de voz y no todos funcionan: se prueban por orden y se recuerda el que contesta.
+    private static final String USUAL = "", INSIDE = "device", WINDOW = "window", GOOGLE = "com.google.android.googlequicksearchbox";
+    private static final Set<String> mute = new HashSet<>(); // los que solo dan silencio
+    private static int silences;
+
+    private List<String> ears() {
+        List<String> all = new ArrayList<>(List.of(USUAL));
+        for (ResolveInfo found : getPackageManager().queryIntentServices(new Intent(RecognitionService.SERVICE_INTERFACE), 0)) {
+            String name = new ComponentName(found.serviceInfo.packageName, found.serviceInfo.name).flattenToString();
+            if (name.startsWith(GOOGLE)) all.add(1, name);
+            else all.add(name);
+        }
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) all.add(INSIDE);
+        if (new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).resolveActivity(getPackageManager()) != null) all.add(WINDOW);
+        String known = getSharedPreferences("oido", MODE_PRIVATE).getString("bueno", null);
+        if (known != null && all.remove(known)) all.add(0, known);
+        all.removeAll(mute);
+        return all;
+    }
+
+    private void remember(String which) {
+        mute.clear();
+        silences = 0;
+        getSharedPreferences("oido", MODE_PRIVATE).edit().putString("bueno", which).apply();
+    }
+
+    private void hear(int id, String language, boolean follow) {
+        unhear();
+        hearing = id;
         withPermission(new ArrayList<>(List.of(Manifest.permission.RECORD_AUDIO)), yes -> {
-            if (!yes) {
-                reply(id, json("text", "", "error", "Para hablarme necesito permiso para usar el micrófono."));
-                return;
-            }
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                reply(id, json("text", "", "error", "Este teléfono no trae reconocimiento de voz. Conecta una IA que escuche, o escríbeme."));
-                return;
-            }
-            unhear();
-            hearing = id;
-            ear = SpeechRecognizer.createSpeechRecognizer(this);
-            ear.setRecognitionListener(new RecognitionListener() {
-                @Override public void onResults(Bundle results) {
-                    ArrayList<String> found = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    heard(id, found == null || found.isEmpty() ? "" : found.get(0), "");
-                }
-                @Override public void onError(int error) {
-                    boolean silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_CLIENT;
-                    boolean network = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT;
-                    heard(id, "", silence ? "" : network ? "El reconocimiento de voz del teléfono necesita internet ahora mismo." : "No pude escucharte. Prueba otra vez.");
-                }
-                @Override public void onRmsChanged(float db) {
-                    float level = Math.max(0, Math.min(1, (db + 2) / 12));
-                    web.evaluateJavascript("window.phoneLevel(" + level + ")", null);
-                }
-                @Override public void onReadyForSpeech(Bundle b) { }
-                @Override public void onBeginningOfSpeech() { }
-                @Override public void onBufferReceived(byte[] b) { }
-                @Override public void onEndOfSpeech() { }
-                @Override public void onPartialResults(Bundle b) { }
-                @Override public void onEvent(int type, Bundle b) { }
-            });
-            ear.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale(language).toLanguageTag()));
+            if (hearing != id) return;
+            if (yes) listen(id, language, follow, ears(), 0, false);
+            else heard(id, "", "permission");
         });
     }
 
-    private void heard(int id, String text, String error) {
+    /** Prueba el primero de la lista y, si falla, el siguiente. «variant» es la forma de nombrar el idioma. */
+    private void listen(int id, String language, boolean follow, List<String> left, int variant, boolean offline) {
         if (hearing != id) return;
-        hearing = 0;
+        closeEar();
+        if (left.isEmpty()) {
+            heard(id, "", offline ? "network" : "deaf");
+            return;
+        }
+        String which = left.get(0);
+        List<String> rest = left.subList(1, left.size());
+        Intent order = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        // «es-CO» no existe en todos los reconocedores; «es-ES» casi siempre. Lo último es el idioma del propio teléfono.
+        String tag = variant == 0 ? locale(language).toLanguageTag() : variant == 1 ? Map.of("es", "es-ES", "hi", "hi-IN").getOrDefault(language, "en-US") : "";
+        if (!tag.isEmpty()) order.putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag);
+        if (which.equals(WINDOW)) {
+            if (follow) { // no se abre una ventana sin que la persona la pida
+                heard(id, "", "");
+                return;
+            }
+            try {
+                windowOpen = true;
+                window.launch(order);
+            } catch (android.content.ActivityNotFoundException e) {
+                windowOpen = false;
+                listen(id, language, follow, rest, 0, offline);
+            }
+            return;
+        }
+        RecognitionListener listener = new RecognitionListener() {
+            private boolean over, ready, voice;
+
+            private boolean end() {
+                if (over || hearing != id) return false;
+                over = true;
+                return true;
+            }
+
+            private void next(String why, boolean noNetwork) {
+                if (!end()) return;
+                Log.w(TAG, "El reconocedor «" + which + "» no sirve: " + why);
+                main.post(() -> listen(id, language, follow, rest, 0, offline || noNetwork));
+            }
+
+            private void silence() {
+                if (!end()) return;
+                if (!follow && !voice && ++silences >= 2) { // dos veces seguidas sin notar ni un ruido: la próxima, otro
+                    silences = 0;
+                    mute.add(which);
+                }
+                heard(id, "", "silence");
+            }
+
+            private void patience(int ms, Runnable then) {
+                if (tired != null) main.removeCallbacks(tired);
+                tired = then;
+                main.postDelayed(then, ms);
+            }
+
+            RecognitionListener start() {
+                patience(3500, () -> next("no contesta", false));
+                return this;
+            }
+
+            @Override public void onReadyForSpeech(Bundle b) {
+                ready = true;
+                patience(40000, this::silence);
+            }
+            @Override public void onBeginningOfSpeech() { voice = true; }
+            @Override public void onResults(Bundle results) {
+                ArrayList<String> found = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (found == null || found.isEmpty() || found.get(0).isBlank()) {
+                    silence();
+                    return;
+                }
+                if (!end()) return;
+                remember(which);
+                heard(id, found.get(0), "");
+            }
+            @Override public void onError(int error) {
+                if (error == 12 || error == 13) { // ese idioma, con ese nombre, no lo tiene
+                    boolean same = Locale.getDefault().getLanguage().equals(language);
+                    if (variant < (same ? 2 : 1)) {
+                        if (end()) main.post(() -> listen(id, language, follow, left, variant + 1, offline));
+                    } else next("no tiene el idioma", false);
+                } else if (ready && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) silence();
+                else next("error " + error, error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT);
+            }
+            @Override public void onRmsChanged(float db) {
+                if (hearing == id) web.evaluateJavascript("window.phoneLevel(" + Math.max(0, Math.min(1, (db + 2) / 12)) + ")", null);
+            }
+            @Override public void onBufferReceived(byte[] b) { }
+            @Override public void onEndOfSpeech() { }
+            @Override public void onPartialResults(Bundle b) { }
+            @Override public void onEvent(int type, Bundle b) { }
+        }.start();
+        try {
+            ear = which.equals(USUAL) ? SpeechRecognizer.createSpeechRecognizer(this)
+                    : which.equals(INSIDE) && Build.VERSION.SDK_INT >= 31 ? SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    : SpeechRecognizer.createSpeechRecognizer(this, ComponentName.unflattenFromString(which));
+            ear.setRecognitionListener(listener);
+            ear.startListening(order);
+        } catch (RuntimeException e) { // algunos fabricantes lo tienen roto
+            listener.onError(SpeechRecognizer.ERROR_CLIENT);
+        }
+    }
+
+    private void closeEar() {
+        if (tired != null) main.removeCallbacks(tired);
+        tired = null;
         if (ear != null) ear.destroy();
         ear = null;
+    }
+
+    private void heard(int id, String text, String error) {
+        if (id == 0 || hearing != id) return;
+        hearing = 0;
+        closeEar();
         web.evaluateJavascript("window.phoneLevel(0)", null);
         reply(id, json("text", text, "error", error));
     }
@@ -359,13 +491,13 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onStop() {
         super.onStop();
-        unhear(); // con la app fuera de la vista no se escucha a nadie
+        if (!windowOpen) unhear(); // con la app fuera de la vista no se escucha a nadie
         dress(); // al salir: cambiar el icono con la app delante la cerraría en algunos teléfonos
     }
 
     @Override
     protected void onDestroy() {
-        if (ear != null) ear.destroy();
+        closeEar();
         if (voice != null) voice.shutdown();
         web.destroy();
         super.onDestroy();

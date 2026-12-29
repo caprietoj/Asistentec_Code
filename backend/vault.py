@@ -1,11 +1,14 @@
 """Claves y contraseñas: en el llavero del sistema; si no hay, en un archivo solo legible por la persona."""
 import json
 import os
+import threading
 
 from . import config
 
 SERVICE = config.STORE
 _backend: str | None = None
+_lock = threading.RLock()
+PART = 1000  # el almacén de Windows no admite valores largos: se guardan por trozos
 
 
 def _file():
@@ -34,33 +37,50 @@ def _read() -> dict:
 
 
 def _write(data: dict) -> None:
-    fd = os.open(_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # Primero aparte y luego en su sitio: un corte a mitad no deja a la persona sin sus claves.
+    fresh = _file().with_suffix(".nuevo")
+    fd = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f)
+    os.replace(fresh, _file())
 
 
 def get(name: str) -> str:
     if backend() == "keyring":
         import keyring
-        return keyring.get_password(SERVICE, name) or ""
-    return _read().get(name, "")
+        value = keyring.get_password(SERVICE, name) or ""
+        if not value.startswith("\x01"):
+            return value
+        return "".join(keyring.get_password(SERVICE, f"{name}/{n}") or "" for n in range(int(value[1:])))
+    with _lock:
+        return _read().get(name, "")
 
 
 def put(name: str, value: str) -> None:
     if backend() == "keyring":
         import keyring
-        keyring.set_password(SERVICE, name, value)
+        parts = [value[i:i + PART] for i in range(0, len(value), PART)]
+        if len(parts) < 2:
+            keyring.set_password(SERVICE, name, value)
+            return
+        for n, part in enumerate(parts):
+            keyring.set_password(SERVICE, f"{name}/{n}", part)
+        keyring.set_password(SERVICE, name, f"\x01{len(parts)}")
         return
-    _write({**_read(), name: value})
+    with _lock:
+        _write({**_read(), name: value})
 
 
 def forget(name: str) -> None:
     if backend() == "keyring":
         import keyring
         from keyring.errors import PasswordDeleteError
-        try:
-            keyring.delete_password(SERVICE, name)
-        except PasswordDeleteError:
-            pass
+        held = keyring.get_password(SERVICE, name) or ""
+        for each in [name, *(f"{name}/{n}" for n in range(int(held[1:]) if held.startswith("\x01") else 0))]:
+            try:
+                keyring.delete_password(SERVICE, each)
+            except PasswordDeleteError:
+                pass
         return
-    _write({k: v for k, v in _read().items() if k != name})
+    with _lock:
+        _write({k: v for k, v in _read().items() if k != name})

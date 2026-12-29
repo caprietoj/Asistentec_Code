@@ -46,11 +46,11 @@ export default function Providers() {
 
   return (
     <Page title="Proveedores de IA" intro="Conecta las que quieras y decide cuál hace cada cosa. Puedes cambiarlas sin perder tus notas ni tus conversaciones.">
-      {!isPhone && <Subscriptions items={data.items} useGemini={() => setAdding(PRESETS[0])} changed={async () => { await reload(); await refresh(); }} />}
+      <Subscriptions items={data.items} useKey={(type) => setAdding(PRESETS.find((p) => p.name.startsWith(type))!)} changed={async () => { await reload(); await refresh(); }} />
 
       <section className="group">
         <h2>{isPhone ? "Con una clave" : "Con una clave o en tu ordenador"}</h2>
-        {isPhone && <p className="quiet">La de Gemini se consigue gratis en un minuto. Las suscripciones solo se pueden usar desde el ordenador.</p>}
+        {isPhone && <p className="quiet">La de Gemini se consigue gratis en un minuto.</p>}
         <ul className="providers">
           {mine.map((p) => (
             <li key={p.id}>
@@ -216,12 +216,12 @@ export function Packs({ only, after }: { only?: string; after?(): void }) {
     if (ready) after?.();
   }, [ready]);
   const run = (p: Promise<unknown>) => p.then(reload).catch(fail);
-  if (!packs.length) return null; // en el móvil no hay paquetes
+  if (!packs.length) return null;
 
   return (
     <section className={only ? "" : "group"}>
       {!only && <h2>Para funcionar sin internet</h2>}
-      {!only && <p className="quiet">Se descargan una sola vez y después trabajan dentro de tu ordenador.</p>}
+      {!only && <p className="quiet">Se descargan una sola vez y después trabajan dentro de tu {device}.</p>}
       <ul className="packs">
         {packs.map((p) => {
           const on = p.job && ["running", "cancelling"].includes(p.job.state);

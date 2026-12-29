@@ -14,7 +14,7 @@ from . import basic, config, db, providers, tools
 from . import plan as plans
 from .control import control
 from .errors import TRANSIENT, Friendly
-from .providers.base import Message, ToolCall, effort
+from .providers.base import Message, ToolCall, effort, talk
 from .services import screen
 
 MAX_STEPS = 60
@@ -157,6 +157,7 @@ def stop(conversation: int) -> None:
 
 
 async def _produce(conversation: int, text: str, images: list[str], away: bool, emit: Callable) -> None:
+    talk.set(str(conversation))
     said, actions, cards = "", [], []
     label, local = "Motor básico", True
     work = _parked.pop(conversation, None)

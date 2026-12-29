@@ -51,7 +51,7 @@ export default function Meetings() {
     if (!open) return;
     if (!state.ready.transcribe) {
       go("providers");
-      say(isPhone ? "Para transcribir reuniones conecta una IA que escuche, como Gemini." : "Para transcribir, descarga el paquete «Oído» o conecta una IA que escuche.");
+      say(isPhone ? "Para transcribir reuniones, descarga el «Oído propio» o conecta una IA que escuche, como Gemini." : "Para transcribir, descarga el paquete «Oído» o conecta una IA que escuche.");
       return;
     }
     if (state.settings.wake_word) await save({ wake_word: false }); // un solo oído a la vez

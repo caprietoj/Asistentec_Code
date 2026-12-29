@@ -19,6 +19,8 @@ CAPABILITIES = (CHAT, VISION, TRANSCRIBE, TTS, EMBED)
 
 # Cuánto debe pensar la IA antes de contestar. Lo entienden los programas de suscripción; las demás deciden solas.
 effort: ContextVar[str] = ContextVar("effort", default="low")
+# De qué conversación es cada petición. Hay plataformas que lo piden para ir más rápido.
+talk: ContextVar[str] = ContextVar("talk", default="")
 
 
 @dataclass

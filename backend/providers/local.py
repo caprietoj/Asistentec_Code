@@ -4,6 +4,7 @@ import io
 import threading
 import wave
 
+from .. import config
 from ..errors import Friendly
 from ..services import packs
 from . import register
@@ -34,6 +35,11 @@ def _samples(wav: bytes):
 
 def _transcribe(wav: bytes, language: str, hint: str) -> str:
     global _whisper
+    if config.PLATFORM == "android":
+        from java import jclass
+        base = next(packs.folder("hearing").glob("runtime/*/model.int8.onnx")).parent
+        with _whisper_lock:
+            return str(jclass("app.asistentec.Hearing").transcribe(str(base), wav)).strip()
     with _whisper_lock:
         if _whisper is None:
             from faster_whisper import WhisperModel
@@ -80,7 +86,7 @@ def _speak(text: str, language: str) -> bytes:
 
 @register("local")
 class Local(OpenAIBase):
-    title = "En este ordenador"
+    title = f"En este {'teléfono' if config.PLATFORM == 'android' else 'ordenador'}"
     capabilities = (CHAT, TRANSCRIBE, TTS)
     defaults = {CHAT: "Qwen2.5 1.5B", TRANSCRIBE: "Whisper small", TTS: "Piper"}
 
@@ -93,6 +99,9 @@ class Local(OpenAIBase):
 
     async def models(self):
         return [m for cap, m in self.defaults.items() if self.ready(cap)]
+
+    def model(self, capability, chosen=""):
+        return "oído propio" if capability == TRANSCRIBE and config.PLATFORM == "android" else super().model(capability, chosen)
 
     @staticmethod
     def ready(capability: str, language: str = "") -> bool:

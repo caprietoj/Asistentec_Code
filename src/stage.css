@@ -87,7 +87,7 @@ main .detail, main .page { padding-top: 42px; }
 [data-theme="dia"] .dock button[aria-current] { color: var(--main); }
 [data-theme="dia"] .status { color: var(--ink); }
 
-.toast { position: fixed; z-index: 5; top: 14px; left: 50%; translate: -50% 0; max-width: min(560px, 80vw); padding: 11px 18px; border-radius: 22px; background: var(--ink); color: var(--ground); animation: rise 0.18s ease-out; }
+.toast { position: fixed; z-index: 5; top: 14px; left: 50%; translate: -50% 0; width: max-content; max-width: min(560px, 88vw); padding: 11px 18px; border-radius: 22px; background: var(--ink); color: var(--ground); animation: rise 0.18s ease-out; }
 .toast.bad { background: var(--bad); }
 [data-theme="dia"] .toast { color: #fff; }
 @keyframes rise { from { opacity: 0; transform: translateY(-8px); } }
