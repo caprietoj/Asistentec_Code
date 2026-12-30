@@ -107,6 +107,11 @@ function told(line) {
   }
   stayAwake();
   if (what.event === "awake") return;
+  if (what.event === "rest") {
+    clearInterval(resting);
+    resting = setInterval(stillResting, 20000);
+    return;
+  }
   if (what.event === "control") openPanel().catch((e) => console.error(e));
   if (what.event === "joined") notify("Teléfono unido", `${what.name} ya puede dar órdenes a este ordenador.`);
   if (what.event) win?.webContents.send("changed");
@@ -124,6 +129,16 @@ function stayAwake() {
     powerSaveBlocker.stop(blocker);
     blocker = null;
   }, AWAKE);
+}
+
+// Descansando: la sesión está bloqueada y la pantalla apagada, pero el ordenador no se duerme hasta que alguien la abre.
+let resting = null;
+async function stillResting() {
+  const now = await call("/power").catch(() => null);
+  if (now?.locked) return stayAwake();
+  if (!now) return;
+  clearInterval(resting);
+  resting = null;
 }
 
 const ready = startBackend();
@@ -397,6 +412,7 @@ if (!shot && !app.requestSingleInstanceLock()) {
       tray.setContextMenu(Menu.buildFromTemplate([
         { label: "Abrir", click: show },
         { label: "Hablar", click: () => { show(); win?.webContents.send("talk"); } },
+        ...(windows ? [] : [{ label: "Descansar, atento al teléfono", click: () => call("/power/rest", "POST").catch((e) => console.error(e)) }]),
         { type: "separator" },
         { label: "Salir", click: () => app.quit() },
       ]));

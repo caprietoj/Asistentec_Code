@@ -237,6 +237,8 @@ class Link:
         self.keys.pop(ident, None)
         if self.near.pop(ident, None):
             db.save_settings({"near": self.near})
+        if ident in (taught := db.settings()["taught"]):
+            db.save_settings({"taught": [t for t in taught if t != ident]})
         db.run("DELETE FROM devices WHERE id = ?", ident)
         vault.forget(f"device:{ident}")
         for card in [c for c, owner in self.cards.items() if owner == ident]:
@@ -255,9 +257,9 @@ class Link:
             writer.close()
 
     def public(self) -> dict:
-        p, places = self._current(), addresses() if self._door else []
+        p, places, taught = self._current(), addresses() if self._door else [], db.settings()["taught"]
         return {"on": bool(self._door), "port": self.port, "default_port": self.port == wire.PORT, "addresses": places,
-                "devices": db.rows("SELECT id, name, created, seen FROM devices ORDER BY created"),
+                "devices": [{**d, "wakes": d["id"] in taught} for d in db.rows("SELECT id, name, created, seen FROM devices ORDER BY created")],
                 "pairing": {"code": wire.spaced(p.code), "label": wire.label(p.code, self.port, places),
                             "seconds": max(0, round(p.ends - time.monotonic()))} if p else None}
 
@@ -408,6 +410,8 @@ class Link:
             case "hello":
                 db.run("UPDATE devices SET seen = ? WHERE id = ?", db.now(), who)
                 s, job = db.settings(), control.status()
+                if r.get("wakes") and who not in s["taught"] and power.readiness() == "on":
+                    db.save_settings({"taught": [*s["taught"], who]})
                 return {"pc": socket.gethostname(), "assistant": s["assistant_name"], "character": s["character"], "ai": bool(providers.resolve("chat")),
                         "screen": s["screen_control"] and screen.available() and bool(providers.resolve("vision")),
                         "job": job if job and job["state"] not in OVER else None, **await asyncio.to_thread(power.for_phone),

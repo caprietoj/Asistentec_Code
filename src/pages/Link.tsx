@@ -86,7 +86,7 @@ function ComputerSide() {
         </section>
       ))}
 
-      {link.on && !pairing && <Waking />}
+      {link.on && !pairing && <Waking devices={devices} />}
 
       {link.on && (
         <section className="group">
@@ -101,8 +101,8 @@ function ComputerSide() {
 }
 
 /** Lo que hace falta para que el teléfono pueda encender este ordenador y encontrarlo listo. */
-function Waking() {
-  const { state, save, fail } = useStore();
+function Waking({ devices }: { devices: LinkState["devices"] }) {
+  const { state, save, say, fail } = useStore();
   const [power, setPower] = useState<Power | null>(null);
   const [busy, setBusy] = useState(false);
   const [starts, setStarts] = useAutostart();
@@ -125,6 +125,8 @@ function Waking() {
     save({ unlock: on });
   };
   if (!power) return null;
+  const rest = () => api.post("/power/rest").then(() => say("Descansando. Pídeme lo que quieras desde el teléfono.")).catch(fail);
+  const late = power.wake === "on" ? devices.filter((d) => !d.wakes) : [];
   const able = power.wake === "on" || power.wake === "off";
   return (
     <section className="panel">
@@ -134,10 +136,16 @@ function Waking() {
           : power.wake === "wifi" ? "Solo funciona si el ordenador está conectado al router por cable."
           : power.wake === "none" ? "La tarjeta de red de este ordenador no sabe despertarlo."
           : "Despierta en cuanto le das una orden desde el teléfono, estando en casa."} />
+      {late.length > 0 && <p className="notice">Falta un paso: abre Asistentec en {late.map((d) => d.name).join(" y ")} con este ordenador encendido y toca <b>Mi PC</b>. Así aprende a despertarlo.</p>}
       <Switch label="Abrir Asistentec al encender el ordenador" checked={starts} onChange={setStarts} hint="Se queda en la bandeja, sin abrir la ventana." />
       {power.opens && <Switch label="Abrir la sesión para mis órdenes" checked={state.settings.unlock} onChange={unlock}
         hint="Si está bloqueada y la orden necesita la pantalla, la abre. La vuelve a bloquear dos minutos después de terminar si nadie usa el ratón." />}
-      {power.wake === "on" && <p className="quiet">Suspendido, despierta tal cual. Para encenderlo desde apagado del todo, activa también «Wake on LAN» (o «Encendido por PCI-E») en la BIOS; y al arrancar pedirá tu contraseña, salvo que tengas puesto el inicio de sesión automático.</p>}
+      {power.wake === "on" && <p className="quiet">{power.bios === "no" ? "Sirve para cuando está suspendido. La BIOS de este equipo no ofrece encenderlo por la red, así que apagado del todo no podrá."
+        : "Suspendido, suele despertar tal cual. Para encenderlo desde apagado del todo, activa también «Wake on LAN» (o «Encendido por PCI-E») en la BIOS; y al arrancar pedirá tu contraseña, salvo que tengas puesto el inicio de sesión automático."}</p>}
+      {power.opens && <div className="switch">
+        <span><b>Descansar en vez de suspender</b><small>Bloquea la sesión y apaga la pantalla, pero el ordenador sigue atento. Gasta algo más que suspendido, y el teléfono lo encuentra siempre.</small></span>
+        <button onClick={rest}>Descansar</button>
+      </div>}
       {windows && <p className="quiet">Windows no deja que una app abra la sesión. Si quieres que esté lista al despertar, elige en Configuración, Cuentas, Opciones de inicio de sesión, que no la pida al volver de la suspensión.</p>}
     </section>
   );

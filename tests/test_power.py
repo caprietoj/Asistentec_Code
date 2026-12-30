@@ -52,7 +52,7 @@ class Machine(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.net = Path(folder.name)
         self.system = System(self.net)
-        for p in (patch.object(power, "NET", self.net), patch.object(power, "_run", self.system.run), patch.object(power, "SETTLE", 0.3),
+        for p in (patch.object(power, "NET", self.net), patch.object(power, "_run", self.system.run), patch.object(power, "SETTLE", 0.3), patch.object(power.time, "sleep", lambda _, nap=time.sleep: nap(0.01)),
                   patch.object(config, "PLATFORM", "linux"), patch.object(power.shutil, "which", lambda name: f"/usr/bin/{name}"), patch.dict(os.environ, XDG_SESSION_ID="7")):
             p.start()
             self.addCleanup(p.stop)
@@ -104,6 +104,28 @@ class Machine(unittest.TestCase):
         (self.net / "eth0/carrier").write_text("0")
         with self.assertRaises(Friendly):
             power.prepare(True)
+
+    def test_what_the_bios_offers(self):
+        with patch.object(power, "FIRMWARE", self.net / "fw"):
+            folder = self.net / "fw/marca/attributes"
+            self.assertEqual(power.bios(), "")
+            for n in range(12):
+                (folder / f"Otra{n}").mkdir(parents=True)
+            (folder / "WakeOnAc").mkdir()
+            self.assertEqual(power.bios(), "no")
+            (folder / "Wake On LAN").mkdir()
+            self.assertEqual(power.bios(), "yes")
+
+    def test_resting(self):
+        power.rest()
+        self.assertTrue(self.system.locked)
+        self.assertEqual(self.system.did[-1], "xset dpms force off")
+
+    def test_the_session_is_found_without_help(self):
+        os.environ.pop("XDG_SESSION_ID")
+        with patch.dict(os.environ), patch.object(power, "_graphical", ""), patch.object(os, "getuid", lambda: 1000, create=True), patch.object(power, "_run", lambda *c: "4" if "show-user" in c else None):
+            os.environ.pop("ASISTENTEC_SECRETS", None)
+            self.assertEqual((power._session(), power.can_open()), ("4", True))
 
     def test_windows_cards(self):
         for raw in ('[{"mac":"AA-BB-CC-00-11-22","cable":true,"up":true,"wake":"Enabled"},{"mac":null,"cable":true,"up":false,"wake":""}]',
@@ -288,6 +310,9 @@ class Far(Phone):
             p = patch.object(power, name, value)
             p.start()
             self.addCleanup(p.stop)
+        ring = patch.object(remote, "RINGING", 0.3)
+        ring.start()
+        self.addCleanup(ring.stop)
         near = patch.object(remote, "_nets", lambda _: (["192.168.1"], ["192.168.1"]))
         near.start()
         self.addCleanup(near.stop)
@@ -298,7 +323,7 @@ class Far(Phone):
         self.assertEqual(self.api.get("/remote").json()["wakes"], True)
         events = self.order("apunta comprar leche")
         kinds = [e["type"] for e in events]
-        self.assertEqual((kinds[0], kinds[-1]), ("waking", "done"))
+        self.assertEqual((kinds[0] in ("waking", "start"), kinds[-1]), (True, "done"))
         self.assertEqual(signals[0], ([MAC], ["192.168.1.255", HERE]))
         self.assertIn("comprar leche", json.dumps(self.api.get("/notes").json()).lower())
 
@@ -324,10 +349,31 @@ class Far(Phone):
         signals = self.asleep()
         with patch.object(remote, "_nets", lambda _: (["10.0.0"], ["192.168.1"])):
             self.assertEqual(self.order("hola")[-1]["code"], "no_reach")
-        remote._keep({**remote.saved(), "wakes": False})
+        remote._keep({k: v for k, v in remote.saved().items() if k != "cards"})
         last = self.order("hola")[-1]
-        self.assertEqual((last["code"], "a distancia" in last["message"]), ("no_reach", True))
+        self.assertEqual((last["code"], "una vez" in last["message"]), ("no_reach", True))
         self.assertEqual(signals, [])
+
+    def test_prepared_after_the_last_talk(self):
+        """El PC se preparó cuando el teléfono ya no hablaba con él: aun así tiene que despertarlo."""
+        signals = self.asleep()
+        remote._keep({**remote.saved(), "wakes": False})
+        self.assertEqual(self.order("apunta comprar pan")[-1]["type"], "done")
+        self.assertTrue(signals)
+
+    def test_awake_computers_hear_nothing(self):
+        self.join()
+        with patch.object(remote, "_nets", lambda _: (["192.168.1"], ["192.168.1"])):
+            self.assertEqual(self.order("apunta comprar pan")[-1]["type"], "done")  # mandar una señal haría fallar la prueba
+
+    def test_the_computer_knows_who_can_wake_it(self):
+        self.join()
+        device = lambda: self.api.get("/link").json()["devices"][0]  # noqa: E731
+        self.assertFalse(device()["wakes"])
+        self.api.get("/remote/hello")
+        self.assertTrue(device()["wakes"])
+        self.api.delete(f"/link/devices/{device()['id']}")
+        self.assertEqual(db.settings()["taught"], [])
 
     def test_old_pairings_learn(self):
         self.join()
@@ -368,6 +414,52 @@ class Far(Phone):
             self.api.post("/remote/open")
             time.sleep(0.6)
             self.assertFalse(self.system.locked)  # si la abre a propósito, abierta se queda
+
+    def test_waking_on_purpose_opens_it(self):
+        self.join()
+        self.system.locked = True
+        self.assertTrue(self.api.post("/remote/wake").json()["locked"])  # sin permiso, solo lo despierta
+        self.settings(unlock=True)
+        self.assertFalse(self.api.post("/remote/wake").json()["locked"])
+        self.assertFalse(self.system.locked)
+
+    def test_asking_to_unlock(self):
+        self.join()
+        self.system.locked = True
+        self.assertEqual(self.order("desbloquea el pc")[-1]["code"], "locked")
+        self.settings(unlock=True)
+        self.assertIn("sesión abierta", self.said(self.order("desbloquea el pc")))
+        self.assertFalse(self.system.locked or power.opened)
+        self.assertIn("ya está encendido", self.said(self.order("enciende el pc")))
+        self.system.locked = True
+        self.chat("desbloquea el pc")  # quien está delante, no
+        self.assertTrue(self.system.locked)
+        self.provider("openai", "/oa", model="m")
+        FakeAI.want = {"name": "unlock_session", "args": {}}
+        self.order("ábreme la sesión")
+        self.assertFalse(self.system.locked)
+        self.chat("hola")
+        self.assertNotIn("unlock_session", json.dumps(FakeAI.seen[-1][2].get("tools")))
+
+    def test_opening_an_app_opens_the_session(self):
+        self.provider("openai", "/oa", model="m")
+        self.join()
+        self.system.locked = True
+        FakeAI.want = {"name": "open_app", "args": {"name": "calculadora"}}
+        with patch.object(tools.desktop, "open_app", lambda name: name):
+            self.order("abre la calculadora")
+            self.assertTrue(self.system.locked)
+            self.settings(unlock=True)
+            self.chat("abre la calculadora")
+            self.assertTrue(self.system.locked)
+            self.order("abre la calculadora")
+        self.assertTrue(not self.system.locked and power.opened)
+
+    def test_words_for_unlocking(self):
+        for text in ("desbloquea el pc", "desbloquea la pantalla del ordenador", "inicia sesion en mi pc", "abre la sesion", "unlock my computer"):
+            self.assertTrue(basic.UNLOCK.match(text), text)
+        for text in ("abre la sesion de notas", "inicia sesion en gmail", "desbloquea el archivo"):
+            self.assertFalse(basic.UNLOCK.match(text), text)
 
     def test_the_session_stays_shut_by_default(self):
         self.provider("openai", "/oa", model="m")

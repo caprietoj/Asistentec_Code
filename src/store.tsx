@@ -496,6 +496,15 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
     });
   }, [fail, follow, say]);
 
+  // Al volver a la app se saluda al ordenador: así el teléfono sabe lo último de él para cuando esté dormido.
+  useEffect(() => {
+    if (!isPhone || !pc) return;
+    const greet = () => { if (document.visibilityState === "visible" && !now.current.busy) api.get<Hello>("/remote/hello").catch(() => {}); };
+    greet();
+    document.addEventListener("visibilitychange", greet);
+    return () => document.removeEventListener("visibilitychange", greet);
+  }, [pc?.pc]);
+
   const halt = useCallback(() => {
     session.current++;
     hush();

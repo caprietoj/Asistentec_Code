@@ -18,6 +18,7 @@ from .services import power
 SILENCE = 5 * 60  # una IA puede tardar en pensar
 CALLED = 5  # segundos que se espera a que el ordenador llame
 JOINING = 9  # al unirse por primera vez, algo más
+RINGING = 1.5  # cada cuánto se repite la señal de encendido
 WAKING = 110  # segundos que se espera a un ordenador que se está encendiendo
 EARS = (*wire.PORTS, 0)  # dónde se oye al ordenador; el primero es donde él avisa
 
@@ -36,7 +37,7 @@ def _keep(pc: dict) -> None:
 
 def public() -> dict | None:
     pc = saved()
-    return {"pc": pc["pc"], "address": pc["places"][0][0], "wakes": bool(pc.get("wakes") and pc.get("cards"))} if pc else None
+    return {"pc": pc["pc"], "address": pc["places"][0][0], "wakes": bool(pc.get("cards"))} if pc else None
 
 
 def _own_name() -> str:
@@ -354,7 +355,7 @@ async def call(do: str, patience: float = 20, **data):
 
 
 async def hello() -> dict:
-    return _learn(await call("hello"))
+    return _learn(await call("hello", wakes=True))
 
 
 def _learn(said: dict) -> dict:
@@ -393,39 +394,54 @@ async def _connect_awake() -> AsyncIterator[tuple | None]:
     """Como _connect, pero si el ordenador no contesta le manda la señal de encendido e insiste. Entrega None mientras espera y al final la conexión."""
     global _enough
     stop = _enough = asyncio.Event()
-    try:
-        yield await _unless(stop, _connect())
-        return
-    except Friendly as e:
-        if e.code != "no_reach":
-            raise
-        problem = e
-    pc = saved()
+    pc = saved() or {"places": []}
     own, his = _nets(pc["places"])
-    if not pc.get("cards") or not set(own) & set(his):
-        raise problem
-    if not pc.get("wakes"):
-        raise Friendly(f"{problem.message} Para que pueda encenderlo desde aquí, activa en el ordenador «Encender este ordenador a distancia», en la sección Teléfono.", problem.code, problem.status)
+    home = bool(set(own) & set(his))
     everywhere = list(dict.fromkeys([f"{net}.255" for net in (*own, *his)] + [p[0] for p in pc["places"]]))
-    end = time.monotonic() + WAKING
-    while time.monotonic() < end:
-        yield None
-        await asyncio.to_thread(power.signal, pc["cards"], everywhere)
+
+    async def ring():
+        while True:  # si está despierto, contesta antes de que empiece a sonar
+            await asyncio.sleep(RINGING)
+            await asyncio.to_thread(power.signal, pc["cards"], everywhere)
+    bell = asyncio.create_task(ring()) if home and pc.get("cards") else None
+    try:
         try:
             yield await _unless(stop, _connect())
             return
         except Friendly as e:
-            if e.code != "no_reach":
+            if e.code != "no_reach" or not home:
                 raise
-        await _unless(stop, asyncio.sleep(1))
-    raise Friendly("Mandé la señal de encendido, pero tu ordenador no contesta. Si estaba apagado del todo, puede que espere tu contraseña en su pantalla de inicio, "
-                   "que Asistentec no se abra solo al encenderlo o que falte activar «Wake on LAN» en su BIOS.", "asleep", 502)
+            if not bell:
+                raise Friendly(f"{e.message} Si está dormido, todavía no sé despertarlo: enciéndelo tú una vez, actualiza Asistentec en él y abre aquí «Mi PC».", e.code, e.status) from None
+        # Aunque la última noticia sea que no estaba preparado, pudo prepararse después: se intenta igual.
+        end = time.monotonic() + (WAKING if pc.get("wakes") else WAKING / 2)
+        while time.monotonic() < end:
+            yield None
+            try:
+                yield await _unless(stop, _connect())
+                return
+            except Friendly as e:
+                if e.code != "no_reach":
+                    raise
+            await _unless(stop, asyncio.sleep(1))
+    finally:
+        if bell:
+            bell.cancel()
+    raise Friendly("Le mandé la señal de encendido durante un rato, pero tu ordenador no despierta. "
+                   + ("" if pc.get("wakes") else "Mira que en él esté activado «Encender este ordenador a distancia», en la sección Teléfono. ")
+                   + "Si estaba suspendido, puede que su tarjeta de red no sepa despertarlo: usa «Descansar» en lugar de Suspender y siempre lo encontraré. "
+                   "Si estaba apagado del todo, puede que esté esperando tu contraseña o que su BIOS no permita encenderlo por la red.", "asleep", 502)
 
 
 async def wake() -> dict:
     async for pair in _connect_awake():
         if pair:
-            return _learn(await _ask(pair, {"do": "hello"}, 20))
+            said = _learn(await _ask(pair, {"do": "hello", "wakes": True}, 20))
+            if said.get("locked") and said.get("opens"):  # encenderlo a propósito es para usarlo
+                with contextlib.suppress(Friendly):
+                    await call("open")
+                    said["locked"] = False
+            return said
     raise Friendly(*LOST)
 
 

@@ -177,7 +177,7 @@ def create(token: str) -> FastAPI:
 
     @app.put("/settings")
     def save_settings(body: SettingsIn):
-        c = {k: v for k, v in body.changes.items() if k not in ("remote", "machine", "near")}  # esto va por /link
+        c = {k: v for k, v in body.changes.items() if k not in ("remote", "machine", "near", "taught")}  # esto va por /link
         if c.get("language", "es") not in ("es", "en", "hi"):
             raise Friendly("Ese idioma no está disponible.")
         if c.get("character", "dino") not in ("dino", "robot", "fox", "panda", "penguin"):
@@ -206,11 +206,16 @@ def create(token: str) -> FastAPI:
 
     @app.get("/power")
     def power_status(fresh: bool = False):
-        return {"wake": power.readiness(fresh), "opens": power.can_open()}
+        return {"wake": power.readiness(fresh), "opens": power.can_open(), "bios": power.bios(), "locked": power.locked()}
 
     @app.put("/power")
     def power_prepare(body: OnIn):
-        return {"wake": power.prepare(body.on), "opens": power.can_open()}
+        return {"wake": power.prepare(body.on), "opens": power.can_open(), "bios": power.bios(), "locked": False}
+
+    @app.post("/power/rest")
+    def power_rest():
+        power.rest()
+        link.tell({"event": "rest"})
 
     @app.post("/link/pair")
     async def link_pair():

@@ -15,7 +15,7 @@ from . import plan as plans
 from .control import control
 from .errors import TRANSIENT, Friendly
 from .providers.base import Message, ToolCall, effort, talk
-from .services import screen
+from .services import power, screen
 
 MAX_STEPS = 60
 PATIENCE = 10 * 60  # cuánto se espera un permiso
@@ -45,7 +45,8 @@ Encargos con varios pasos:
 AWAY = """
 
 Ahora te habla desde su teléfono y no está delante del ordenador. Lo que haces ocurre en el ordenador y ella no lo ve:
-cuéntale el resultado. Los permisos los da en el teléfono."""
+cuéntale el resultado. Los permisos los da en el teléfono. Si te pide encender o despertar el ordenador, ya lo está:
+la app lo despertó antes de darte el mensaje."""
 
 TRUSTED = """
 
@@ -259,6 +260,8 @@ def _resume(work: Work, found, images: list[str]) -> None:
 def _offered(name: str, look: bool) -> bool:
     if config.PLATFORM == "android" and name in ("list_windows", "focus_window", "close_window", "type_text", "control_screen"):
         return False
+    if name == "unlock_session":
+        return power.from_phone.get()
     if name == "wake_computer":
         from . import remote
         return config.PLATFORM == "android" and bool(remote.saved())

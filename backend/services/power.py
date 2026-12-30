@@ -23,6 +23,7 @@ from ..errors import Friendly
 from .desktop import clean_env
 
 NET = Path("/sys/class/net")
+FIRMWARE = Path("/sys/class/firmware-attributes")
 WOL = "802-3-ethernet.wake-on-lan"
 SETTLE = 4  # segundos para que el sistema aplique un cambio
 
@@ -117,6 +118,12 @@ def for_phone() -> dict:
     return {"cards": [c["mac"] for c in cards()][:4], "wakes": readiness() == "on"}
 
 
+def bios() -> str:
+    """Si la BIOS ofrece encenderlo por la red estando apagado: yes | no | vacío si no se puede saber."""
+    names = [re.sub(r"[^a-z]", "", a.name.lower()) for a in FIRMWARE.glob("*/attributes/*")] if config.PLATFORM == "linux" else []
+    return "" if len(names) < 10 else "yes" if any(re.search(r"wakeon(w?lan|network)|remotewake|pmeevent", n) for n in names) else "no"
+
+
 def prepare(on: bool) -> str:
     """Pide al sistema que la tarjeta escuche la señal también dormida. El ajuste queda guardado en el sistema."""
     before = readiness(fresh=True)
@@ -170,8 +177,17 @@ def signal(macs: list[str], places: list[str]) -> None:
 
 # --- La sesión ---
 
+_graphical = ""
+
+
 def _session() -> str:
-    return os.environ.get("XDG_SESSION_ID", "")
+    """El número de la sesión de la persona. Si la app no lo heredó al abrirse, lo sabe el sistema."""
+    global _graphical
+    if known := os.environ.get("XDG_SESSION_ID") or _graphical:
+        return known
+    if config.PLATFORM == "linux" and "ASISTENTEC_SECRETS" not in os.environ:  # las pruebas no miran la sesión de verdad
+        _graphical = _run("loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value") or ""
+    return _graphical
 
 
 def can_open() -> bool:
@@ -192,6 +208,8 @@ def locked() -> bool:
 
 def open_session() -> None:
     """La vía del sistema para abrir una sesión ya iniciada, la misma que usa al volver de su pantalla de entrada."""
+    global opened
+    opened = False  # abierta a propósito, abierta se queda; need_session dice lo contrario
     if not can_open():
         raise Friendly("Este ordenador está encendido, pero Windows no deja que ninguna app abra la sesión. Hazlo tú una vez, o quita en Windows la contraseña al volver de la suspensión."
                        if config.PLATFORM == "windows" else "No sé abrir la sesión en este escritorio.", "locked", 409)
@@ -215,6 +233,24 @@ def need_session() -> None:
         raise Friendly("La sesión está bloqueada. Ábrela y vuelve a pedírmelo.", "locked", 409)
     open_session()
     opened = True
+
+
+def show_session() -> None:
+    """Para lo que se puede hacer con la sesión bloqueada, pero no se vería: si la persona lo permitió, se abre."""
+    if from_phone.get() and can_open() and db.settings()["unlock"]:
+        need_session()
+
+
+def rest() -> None:
+    """Como suspenderse, pero atento al teléfono: sesión bloqueada y pantalla apagada."""
+    if not can_open():
+        raise Friendly("No sé hacerlo en este escritorio.", "rest", 409)
+    _run("loginctl", "lock-session", _session())
+    if not _until(locked):
+        raise Friendly("El escritorio no quiso bloquear la sesión.", "rest", 500)
+    if shutil.which("xset"):
+        time.sleep(1.5)  # el bloqueo enciende la pantalla al aparecer
+        _run("xset", "dpms", "force", "off")
 
 
 def close_session() -> None:

@@ -129,12 +129,14 @@ def _send_mail(to, subject, body, account=""):
 
 @tool("open_app", "Aplicación abierta", "Abre una aplicación instalada.", required=["name"], name="Nombre")
 def _open_app(name):
+    power.show_session()
     return {"opened": desktop.open_app(name)}
 
 
 @tool("open_url", "Página abierta", "Abre una página web en el navegador.",
       confirm=lambda a: {"title": "Abrir esta página", "detail": a.get("url", "")}, required=["url"], url="Dirección https")
 def _open_url(url):
+    power.show_session()
     return {"opened": desktop.open_url(url)}
 
 
@@ -145,6 +147,7 @@ def _list_windows():
 
 @tool("focus_window", "Ventana al frente", "Trae una ventana al frente.", required=["name"], name="Parte del título")
 def _focus_window(name):
+    power.show_session()
     return {"focused": desktop.focus(name)}
 
 
@@ -169,10 +172,19 @@ def _safety_status():
     return {"antivirus_installed": s["antivirus"], "alerts": s["alerts"][:20]}
 
 
-@tool("wake_computer", "Ordenador encendido", "Enciende o despierta el ordenador unido a este teléfono. Puede tardar un par de minutos.")
+@tool("unlock_session", "Sesión abierta", "Desbloquea la sesión de este ordenador y enciende su pantalla. Úsala si la persona pide desbloquearlo, abrir o iniciar la sesión.")
+def _unlock_session():
+    if not power.from_phone.get():
+        raise Friendly("Desde aquí la sesión la abre la persona con su contraseña.", "locked", 409)
+    power.open_session()
+    return {"open": True}
+
+
+@tool("wake_computer", "Ordenador encendido", "Enciende o despierta el ordenador unido a este teléfono y abre su sesión si la persona lo permitió. Puede tardar un par de minutos.")
 async def _wake_computer():
     from . import remote  # remote usa el resto del motor
-    return {"on": (await remote.wake())["pc"]}
+    said = await remote.wake()
+    return {"on": said["pc"], "session": "bloqueada" if said.get("locked") else "abierta"}
 
 
 @tool("look", "Imagen pedida", "Mira por la cámara o captura la pantalla para responder sobre lo que se ve.",

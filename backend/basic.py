@@ -3,6 +3,7 @@ import re
 from datetime import datetime
 
 from . import config, tools
+from .services import power
 from .services.when import fold, parse
 
 DAYS = {"es": "lunes martes miércoles jueves viernes sábado domingo".split(),
@@ -24,6 +25,9 @@ SAY = {
     "done": {"es": "Hecho: «{0}».", "en": "Done: “{0}”.", "hi": "हो गया: “{0}”।"},
     "open": {"es": "Abriendo {0}.", "en": "Opening {0}.", "hi": "{0} खोल रहा हूँ।"},
     "awake": {"es": "Tu ordenador ya está encendido.", "en": "Your computer is on.", "hi": "आपका कंप्यूटर चालू है।"},
+    "unlocked": {"es": "Tu ordenador está encendido y con la sesión abierta.", "en": "Your computer is on and unlocked.", "hi": "आपका कंप्यूटर चालू और खुला है।"},
+    "shut": {"es": "Tu ordenador está encendido, pero con la sesión bloqueada. Para que pueda abrirla, actívalo en él, en la sección Teléfono.",
+             "en": "Your computer is on but locked. To let me unlock it, turn that on there, under Teléfono.", "hi": "आपका कंप्यूटर चालू है, पर लॉक है।"},
     "nonotes": {"es": "No encontré ninguna nota.", "en": "I found no notes.", "hi": "कोई नोट नहीं मिला।"},
     "notes": {"es": "Encontré esto: {0}.", "en": "I found: {0}.", "hi": "यह मिला: {0}।"},
     "nomail": {"es": "No tienes correos sin leer.", "en": "You have no unread mail.", "hi": "कोई नया ईमेल नहीं है।"},
@@ -48,6 +52,7 @@ NOTE = re.compile(r"^(?:(?:toma|crea|anade|guarda|haz|nueva)\s+(?:una\s+)?nota|a
 DONE = re.compile(r"^(?:completa|marca(?:\s+como\s+hech[oa])?|ya hice|termine|complete|i finished|mark)\s+(?:la\s+tarea\s+|the\s+task\s+)?(?:de\s+)?")
 OPEN = re.compile(r"^(?:abre|abreme|abrir|inicia|lanza|open|launch|start)\s+(?:el\s+|la\s+|the\s+)?(?:programa\s+|aplicacion\s+|app\s+)?")
 WAKE = re.compile(r"^(?:por favor\s+)?(?:enciende|encender|prende|prender|despierta|activa|turn on|wake(?: up)?|start)\s+(?:el\s+|la\s+|mi\s+|the\s+|my\s+)?(?:pc|ordenador|computador|computadora|equipo|portatil|computer|laptop)\b")
+UNLOCK = re.compile(r"^(?:por favor\s+)?(?:desbloquea|desbloquear|unlock|(?:inicia|iniciar|abre|abrir)\s+(?:la\s+)?sesion)\b(?:\s+(?:en|del|de|el|la|mi|the|my|pc|ordenador|computador|computadora|equipo|portatil|sesion|pantalla|computer|laptop|screen|session))*\W*$")
 FIND = re.compile(r"^(?:busca|encuentra|find|search)\s+(?:en\s+)?(?:mis\s+|las\s+|my\s+|for\s+)?(?:notas?|notes?)\s*(?:sobre|de|con|about|for)?\s*")
 ASK_NOTES = re.compile(r"\b(que notas|mis notas|ultimas notas|my notes|what notes)\b")
 ASK_TASKS = re.compile(r"\b(pendientes?|mis tareas|que tareas|tengo que hacer|my tasks|pending|to-?do list|(?:have|need) to do)\b|मेरे काम|काम बाकी")
@@ -92,9 +97,15 @@ async def answer(text: str, lang: str) -> tuple[str, str | None, bool]:
         if task["due"]:
             return say("remind", task["title"], spoken_when(task["due"], lang)), "add_task", True
         return say("task", task["title"]), "add_task", True
-    if config.PLATFORM == "android" and WAKE.match(low):
-        await tools.execute("wake_computer", {})
-        return say("awake"), "wake_computer", True
+    phone = config.PLATFORM == "android"
+    if (phone or power.from_phone.get()) and (m := UNLOCK.match(low) or WAKE.match(low)):
+        if m.re is WAKE and not phone:  # si lo está leyendo, ya se despertó
+            return say("awake"), None, True
+        tool = "wake_computer" if phone else "unlock_session"
+        done = await tools.execute(tool, {})
+        if m.re is UNLOCK and done.get("session") == "bloqueada":
+            return say("shut"), tool, True
+        return say("awake" if m.re is WAKE else "unlocked"), tool, True
     if m := FIND.match(low):
         found = await tools.execute("search_notes", {"query": text[m.end():].strip(" ?.")})
         names = "; ".join(n["title"] for n in found[:5])

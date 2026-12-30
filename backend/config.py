@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 APP = "asistentec"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 BEFORE = "marlo"  # el primer nombre del programa: quien ya tenía datos los conserva donde están
 PLATFORM = "android" if hasattr(sys, "getandroidapilevel") else "windows" if os.name == "nt" else "linux"
 PUBLIC = bool(os.environ.get("ASISTENTEC_PUBLIC"))  # la versión empaquetada para compartir
@@ -50,6 +50,7 @@ DEFAULTS = {
     "unlock": False,             # abre la sesión bloqueada cuando lo necesita una orden del teléfono
     "run_in_background": False,
     "remote": False,             # recibir órdenes de los teléfonos unidos (solo en el ordenador)
+    "taught": [],                # teléfonos unidos que ya saben encender este ordenador
     "near": {},                  # última dirección de cada teléfono unido
     "machine": "",               # con qué nombre lo buscan ellos en la red; se crea la primera vez
     "folders": [],               # carpetas que el asistente puede leer y editar

@@ -74,7 +74,7 @@ export type FarJob = Job & { frame: number; view: string };
 export interface MyPc { pc: string; address: string; /** Se puede encender desde aquí. */ wakes: boolean }
 export interface Hello { pc: string; assistant: string; character: Character; ai: boolean; screen: boolean; job: Job | null; wakes?: boolean; locked?: boolean; opens?: boolean }
 /** Si este ordenador se puede encender a distancia, y si sabe abrir su sesión. */
-export interface Power { wake: "on" | "off" | "wifi" | "none"; opens: boolean }
+export interface Power { wake: "on" | "off" | "wifi" | "none"; opens: boolean; /** Si la BIOS ofrece encenderlo por la red estando apagado; vacío, no se sabe. */ bios: "yes" | "no" | ""; locked: boolean }
 
 /** Los teléfonos, vistos desde el ordenador. */
 export interface LinkState {
@@ -82,7 +82,7 @@ export interface LinkState {
   port: number;
   default_port: boolean;
   addresses: string[];
-  devices: { id: string; name: string; created: string; seen: string }[];
+  devices: { id: string; name: string; created: string; seen: string; /** Ya sabe encender este ordenador. */ wakes: boolean }[];
   pairing: { code: string; label: string; seconds: number } | null;
 }
 
@@ -143,6 +143,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
   try {
     r = await fetch(base + path, {
       method,
+      cache: "no-store", // si no, dos preguntas iguales a la vez se ponen en fila
       headers: { Authorization: `Bearer ${token}`, ...(raw || body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
     });
