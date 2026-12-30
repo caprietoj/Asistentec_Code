@@ -353,6 +353,13 @@ class Link:
                 self.open.pop(writer, None)
                 writer.close()
 
+    async def rest(self) -> None:
+        """Sesión bloqueada y pantalla apagada, pero atento a los teléfonos."""
+        if control.busy():
+            raise Friendly("Estoy usando la pantalla para una tarea. Párala antes de descansar.", "busy", 409)
+        await asyncio.to_thread(power.rest)
+        self.tell({"event": "rest"})
+
     def _awake(self) -> None:
         if time.monotonic() - self._told > AWAKE:
             self._told = time.monotonic()
@@ -415,7 +422,10 @@ class Link:
                 return {"pc": socket.gethostname(), "assistant": s["assistant_name"], "character": s["character"], "ai": bool(providers.resolve("chat")),
                         "screen": s["screen_control"] and screen.available() and bool(providers.resolve("vision")),
                         "job": job if job and job["state"] not in OVER else None, **await asyncio.to_thread(power.for_phone),
-                        "locked": await asyncio.to_thread(power.locked), "opens": s["unlock"] and power.can_open()}
+                        "locked": await asyncio.to_thread(power.locked), "opens": s["unlock"] and power.can_open(), "rests": power.can_open()}
+            case "rest":
+                await self.rest()
+                return None
             case "open":
                 await asyncio.to_thread(power.open_session)
                 return None

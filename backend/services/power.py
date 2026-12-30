@@ -243,8 +243,10 @@ def show_session() -> None:
 
 def rest() -> None:
     """Como suspenderse, pero atento al teléfono: sesión bloqueada y pantalla apagada."""
+    global opened
     if not can_open():
         raise Friendly("No sé hacerlo en este escritorio.", "rest", 409)
+    opened = False
     _run("loginctl", "lock-session", _session())
     if not _until(locked):
         raise Friendly("El escritorio no quiso bloquear la sesión.", "rest", 500)

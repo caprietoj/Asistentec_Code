@@ -1,7 +1,7 @@
 {
   "name": "asistentec",
   "productName": "Asistentec",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "Asistente de voz con IA para Linux: varias IA intercambiables y modo sin internet",
   "main": "electron/main.cjs",
@@ -19,7 +19,7 @@
     "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
     "@fontsource-variable/baloo-2": "^6.0.1",
     "@types/three": "^0.188.0",
-    "jsqr": "^1.4.1",
+    "jsqr": "^1.4.2",
     "lucide-react": "^1.96.0",
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",

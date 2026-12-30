@@ -72,7 +72,7 @@ export type FarJob = Job & { frame: number; view: string };
 
 /** El ordenador, visto desde el teléfono unido. */
 export interface MyPc { pc: string; address: string; /** Se puede encender desde aquí. */ wakes: boolean }
-export interface Hello { pc: string; assistant: string; character: Character; ai: boolean; screen: boolean; job: Job | null; wakes?: boolean; locked?: boolean; opens?: boolean }
+export interface Hello { pc: string; assistant: string; character: Character; ai: boolean; screen: boolean; job: Job | null; wakes?: boolean; locked?: boolean; opens?: boolean; /** Sabe descansar sin dejar de atender. */ rests?: boolean }
 /** Si este ordenador se puede encender a distancia, y si sabe abrir su sesión. */
 export interface Power { wake: "on" | "off" | "wifi" | "none"; opens: boolean; /** Si la BIOS ofrece encenderlo por la red estando apagado; vacío, no se sabe. */ bios: "yes" | "no" | ""; locked: boolean }
 

@@ -1,6 +1,6 @@
 // Unir el teléfono con el ordenador. Cada aparato ve su mitad: el ordenador enseña el código y el teléfono lo lee.
 import jsQR from "jsqr";
-import { Power as PowerIcon, ScanLine, Smartphone } from "lucide-react";
+import { Moon, Power as PowerIcon, ScanLine, Smartphone } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type Hello, type LinkState, type MyPc, type Power } from "../api";
@@ -224,7 +224,8 @@ function PhoneSide() {
 }
 
 function Paired() {
-  const { pc, setPc, setTarget, go, fail } = useStore();
+  const { pc, setPc, setTarget, go, say, fail } = useStore();
+  const [resting, setResting] = useState(false);
   const [hello, setHello] = useState<Hello | null>(null);
   const [problem, setProblem] = useState("");
   const [leaving, setLeaving] = useState(false);
@@ -247,6 +248,18 @@ function Paired() {
   };
   useEffect(() => { look("hello"); }, []);
   const canWake = !!pc?.wakes && ["no_reach", "asleep", "stopped"].includes(why);
+  const rest = async () => {
+    setResting(true);
+    try {
+      await api.post("/remote/rest");
+      say("Tu PC descansa. Dame una orden cuando lo necesites.");
+      await look("hello");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setResting(false);
+    }
+  };
   const openUp = () => api.post("/remote/open").then(() => look("hello")).catch(fail);
 
   const leave = async () => {
@@ -279,6 +292,11 @@ function Paired() {
           <button disabled={leaving} onClick={leave}>{leaving ? "Quitando…" : "Dejar de usarlo"}</button>
         </div>
       </section>
+      {hello?.rests && (!hello.locked || resting) && <section className="panel">
+        <h2>¿No lo vas a usar?</h2>
+        <p>Bloquea la sesión y apaga la pantalla. El PC sigue atento a lo que le pidas desde aquí.{!hello.opens && " Para volver a abrir la sesión tendrás que poner la contraseña en el PC."}</p>
+        <button disabled={resting} onClick={rest}><Moon size={19} />{resting ? "Un momento…" : "Descansar"}</button>
+      </section>}
       <p className="quiet">{pc!.wakes ? "Tienen que estar en la misma red. Si el ordenador está apagado o dormido, lo enciendo cuando le des una orden."
         : "El ordenador tiene que estar encendido, con Asistentec abierto, y en la misma red que este teléfono, por cable o por wifi. Para poder encenderlo desde aquí, actívalo en el ordenador, en la sección Teléfono."}</p>
     </Page>

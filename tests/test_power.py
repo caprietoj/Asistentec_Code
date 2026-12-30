@@ -415,6 +415,22 @@ class Far(Phone):
             time.sleep(0.6)
             self.assertFalse(self.system.locked)  # si la abre a propósito, abierta se queda
 
+    def test_resting_from_the_phone(self):
+        self.join()
+        self.assertTrue(self.api.get("/remote/hello").json()["rests"])
+        with patch.object(control, "busy", lambda: True):
+            self.assertEqual(self.api.post("/remote/rest").json()["code"], "busy")
+        self.assertFalse(self.system.locked)
+        with patch.object(power.shutil, "which", lambda name: name), patch.object(power.time, "sleep", lambda _: None):
+            self.assertEqual(self.api.post("/remote/rest").status_code, 200)
+        self.assertTrue(self.system.locked and self.api.get("/remote/hello").json()["locked"])
+        self.assertIn("xset dpms force off", self.system.did)
+        self.assertIn({"event": "rest"}, self.told)
+        self.assertEqual(self.order("apunta comprar pan")[-1]["type"], "done")  # sigue atento
+        with patch.object(power, "can_open", lambda: False):
+            self.assertFalse(self.api.get("/remote/hello").json()["rests"])
+            self.assertEqual(self.api.post("/remote/rest").json()["code"], "rest")
+
     def test_waking_on_purpose_opens_it(self):
         self.join()
         self.system.locked = True

@@ -213,9 +213,8 @@ def create(token: str) -> FastAPI:
         return {"wake": power.prepare(body.on), "opens": power.can_open(), "bios": power.bios(), "locked": False}
 
     @app.post("/power/rest")
-    def power_rest():
-        power.rest()
-        link.tell({"event": "rest"})
+    async def power_rest():
+        await link.rest()
 
     @app.post("/link/pair")
     async def link_pair():
@@ -251,6 +250,10 @@ def create(token: str) -> FastAPI:
     @app.post("/remote/wake")
     async def remote_wake():
         return await remote.wake()
+
+    @app.post("/remote/rest")
+    async def remote_rest():
+        await remote.call("rest")
 
     @app.post("/remote/open")
     async def remote_open():
